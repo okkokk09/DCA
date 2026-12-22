@@ -12,6 +12,21 @@ const DEFAULT_ASSETS = [
   { id: 'btc', symbol: 'BTC', name: 'Bitcoin', cgId: 'bitcoin', color: '#f7931a' },
   { id: 'eth', symbol: 'ETH', name: 'Ethereum', cgId: 'ethereum', color: '#627eea' },
 ];
+const DEFAULT_TXS = [
+  {
+    id: 'init-btc-1',
+    assetId: 'btc',
+    type: 'buy',
+    date: '2026-12-21',
+    currency: 'THB',
+    fiat: 1000.00254771,
+    qty: 0.00064879,
+    price: 1000.00254771 / 0.00064879,
+    fee: 0,
+    note: 'ซื้อทันที',
+    created: 1797878910000,
+  },
+];
 
 /* ---------------- State ---------------- */
 let state = loadState();
@@ -26,7 +41,7 @@ function loadState() {
       return { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, ...s };
     }
   } catch (e) { /* ignore */ }
-  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null };
+  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: structuredClone(DEFAULT_TXS), pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
