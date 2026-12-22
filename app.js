@@ -272,6 +272,7 @@ function renderDashboard() {
   });
 
   renderMvrv();
+  renderScorecard();
   renderHistoryChart();
 }
 
@@ -298,6 +299,7 @@ async function fetchMvrv(silent) {
     };
     save();
     renderMvrv();
+    renderScorecard();
     if ($('#tab-calc').classList.contains('active')) renderCalc();
     if (!silent) toast('อัปเดต MVRV Z-Score แล้ว');
   } catch (e) {
@@ -407,6 +409,153 @@ function renderMvrv() {
       },
     });
   }
+}
+
+/* ---------------- Composite Valuation Scorecard ---------------- */
+async function fetchMayer() {
+  try {
+    let closes = [];
+    try {
+      const r = await fetch('https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1d&limit=200');
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const data = await r.json();
+      closes = data.map((k) => parseFloat(k[4])).filter((x) => isFinite(x) && x > 0);
+    } catch (e) {
+      const r2 = await fetch(`${CG}/coins/bitcoin/market_chart?vs_currency=usd&days=200&interval=daily`);
+      if (!r2.ok) throw new Error('HTTP ' + r2.status);
+      const d2 = await r2.json();
+      closes = (d2.prices || []).map((p) => p[1]).filter((x) => isFinite(x) && x > 0);
+    }
+    if (closes.length < 50) throw new Error('ข้อมูล 200D MA ไม่พอ');
+    const ma200 = closes.reduce((a, b) => a + b, 0) / closes.length;
+    const btc = state.assets.find((a) => a.cgId === 'bitcoin' || a.symbol === 'BTC');
+    const liveUsd = btc ? getPrice(btc.id, 'USD') : null;
+    const curPrice = liveUsd || closes[closes.length - 1];
+    state.scorecard = state.scorecard || {};
+    state.scorecard.mayer = { value: curPrice / ma200, ma200, price: curPrice, days: closes.length, time: Date.now(), err: null };
+    save();
+  } catch (e) {
+    console.error(e);
+    state.scorecard = state.scorecard || {};
+    state.scorecard.mayer = { ...(state.scorecard.mayer || {}), err: 'โหลดไม่สำเร็จ (กรอกเองได้)' };
+  }
+}
+
+async function fetchFng() {
+  try {
+    const r = await fetch('https://api.alternative.me/fng/?limit=1');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const data = await r.json();
+    const item = data?.data?.[0];
+    if (!item) throw new Error('ไม่มีข้อมูล F&G');
+    state.scorecard = state.scorecard || {};
+    state.scorecard.fng = { value: Number(item.value), label: item.value_classification, time: Date.now(), err: null };
+    save();
+  } catch (e) {
+    console.error(e);
+    state.scorecard = state.scorecard || {};
+    state.scorecard.fng = { ...(state.scorecard.fng || {}), err: 'โหลดไม่สำเร็จ (กรอกเองได้)' };
+  }
+}
+
+async function fetchScorecard(silent) {
+  const btn = $('#btnScorecardRefresh');
+  if (btn) btn.disabled = true;
+  try {
+    await Promise.allSettled([fetchMayer(), fetchFng(), !getActiveMvrv() ? fetchMvrv(true) : Promise.resolve()]);
+    renderScorecard();
+    if (!silent) toast('อัปเดต Composite Scorecard แล้ว');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function evalMayer(m) {
+  if (m < 0.8) return { label: 'โซนถูกมาก', tone: 'good', mult: 2 };
+  if (m <= 1.0) return { label: 'คุ้ม', tone: 'good', mult: 1.5 };
+  if (m <= 1.6) return { label: 'ปกติ', tone: 'neutral', mult: 1 };
+  if (m <= 2.4) return { label: 'เริ่มแพง', tone: 'warn', mult: 0.5 };
+  return { label: 'ร้อนจัด', tone: 'bad', mult: 0 };
+}
+
+function evalFng(v) {
+  if (v < 25) return { label: 'Extreme Fear / ถูกมาก', tone: 'good', mult: 2 };
+  if (v <= 45) return { label: 'Fear / คุ้ม', tone: 'good', mult: 1.5 };
+  if (v <= 70) return { label: 'Neutral / ปกติ', tone: 'neutral', mult: 1 };
+  if (v <= 80) return { label: 'Greed / เริ่มแพง', tone: 'warn', mult: 0.5 };
+  return { label: 'Extreme Greed / ร้อนจัด', tone: 'bad', mult: 0 };
+}
+
+function renderScorecard() {
+  const grid = $('#scorecardGrid'), sumEl = $('#scorecardSummary'), metaEl = $('#scorecardMeta');
+  if (!grid || !sumEl) return;
+  const sc = state.scorecard || {};
+  const mcInput = $('#mayerCustom'), fcInput = $('#fngCustom');
+  if (mcInput && document.activeElement !== mcInput) mcInput.value = sc.mayerCustom != null ? sc.mayerCustom : '';
+  if (fcInput && document.activeElement !== fcInput) fcInput.value = sc.fngCustom != null ? sc.fngCustom : '';
+
+  const mv = getActiveMvrv();
+  let mvCard = { title: 'MVRV Z-Score', weight: 0.5, val: '-', sub: 'รอข้อมูล', label: 'ไม่มีข้อมูล', tone: '', mult: null };
+  if (mv) {
+    const ev = evalMvrv(mv.z, null);
+    const tone = ev.tone === '' ? 'neutral' : ev.tone;
+    mvCard = { title: 'MVRV Z-Score', weight: 0.5, val: fmt(mv.z, 2), sub: mv.isCustom ? 'กำหนดเอง' : `ณ ${mv.date}`, label: ev.badge.split(' (')[0], tone, mult: ev.mult };
+  }
+
+  const mayerVal = sc.mayerCustom != null && isFinite(sc.mayerCustom) ? sc.mayerCustom : sc.mayer?.value;
+  let myCard = { title: 'Mayer Multiple', weight: 0.25, val: '-', sub: sc.mayer?.err || 'กำลังโหลด...', label: 'ไม่มีข้อมูล', tone: '', mult: null };
+  if (mayerVal != null && isFinite(mayerVal)) {
+    const ev = evalMayer(mayerVal);
+    const sub = sc.mayerCustom != null ? 'กำหนดเอง' : `200D MA: $${fmt(sc.mayer.ma200, 0)}`;
+    myCard = { title: 'Mayer Multiple', weight: 0.25, val: fmt(mayerVal, 2), sub, label: ev.label, tone: ev.tone, mult: ev.mult };
+  }
+
+  const fngVal = sc.fngCustom != null && isFinite(sc.fngCustom) ? sc.fngCustom : sc.fng?.value;
+  let fgCard = { title: 'Fear & Greed Index', weight: 0.25, val: '-', sub: sc.fng?.err || 'กำลังโหลด...', label: 'ไม่มีข้อมูล', tone: '', mult: null };
+  if (fngVal != null && isFinite(fngVal)) {
+    const ev = evalFng(fngVal);
+    const sub = sc.fngCustom != null ? 'กำหนดเอง' : (sc.fng?.label || 'Alternative.me');
+    fgCard = { title: 'Fear & Greed Index', weight: 0.25, val: fmt(fngVal, 0), sub, label: ev.label, tone: ev.tone, mult: ev.mult };
+  }
+
+  const cards = [mvCard, myCard, fgCard];
+  grid.innerHTML = cards.map((c) => `
+    <div class="score-card ${c.tone}">
+      <div class="sc-head"><span class="sc-title">${c.title}</span><span class="sc-weight">น้ำหนัก ${c.weight * 100}%</span></div>
+      <div class="sc-val">${c.val}</div>
+      <div class="sc-foot">
+        <span class="score-badge">${c.label}</span>
+        <span class="muted small">${c.mult != null ? `แนะนำ <b>${c.mult}×</b>` : c.sub}</span>
+      </div>
+      <div class="muted small" style="margin-top:6px">${c.mult != null ? c.sub : ''}</div>
+    </div>`).join('');
+
+  const valid = cards.filter((c) => c.mult != null);
+  if (!valid.length) {
+    sumEl.innerHTML = '<div class="score-summary"><div class="muted">กำลังดึงข้อมูลตัวชี้วัด หรือกรอกค่าเองด้านบน</div></div>';
+    return;
+  }
+  const wSum = valid.reduce((a, c) => a + c.weight, 0);
+  const compMult = valid.reduce((a, c) => a + c.mult * c.weight, 0) / wSum;
+  const sumTone = compMult >= 1.5 ? 'good' : compMult >= 1.0 ? 'neutral' : compMult >= 0.5 ? 'warn' : 'bad';
+  const actionTxt = compMult >= 1.5 ? 'จังหวะสะสมเชิงรุก — เพิ่มงบต่อไม้' : compMult >= 1.0 ? 'ทยอย DCA ตามแผนปกติ' : compMult > 0 ? 'ตลาดเริ่มตึง — ลดขนาดไม้ลง' : 'ตลาดร้อนจัด — ชะลอการซื้อ';
+
+  const parts = valid.map((c) => `${c.title} อยู่ในโซน "${c.label}" (${c.mult}×)`).join(', ');
+  const partialNote = valid.length < 3 ? ` (คำนวณจาก ${valid.length}/3 ตัวที่โหลดสำเร็จ)` : '';
+  metaEl.textContent = `MVRV Z-Score 50% · Mayer Multiple 25% · Fear & Greed 25%${partialNote}`;
+
+  sumEl.innerHTML = `<div class="score-summary ${sumTone}">
+    <div class="ss-top">
+      <div>
+        <div class="muted small">ตัวคูณ Dynamic DCA แนะนำสุทธิ</div>
+        <div class="ss-mult">${fmt(compMult, 2)}× <small class="muted" style="font-size:15px">${actionTxt}</small></div>
+      </div>
+      <span class="score-badge">คะแนนรวมถ่วงน้ำหนัก</span>
+    </div>
+    <p class="hint" style="margin-top:8px;color:var(--text)">
+      <b>ทำไมระบบจึงแนะนำตัวคูณนี้:</b> ${parts} เมื่อคำนวณถ่วงน้ำหนักรวมกันจึงได้ <b>${fmt(compMult, 2)}×</b> ของงบ DCA ปกติต่อไม้
+    </p>
+  </div>`;
 }
 
 function renderHistoryChart() {
@@ -1012,7 +1161,23 @@ function bind() {
     state.mvrv.custom = v === '' ? null : num(v);
     save();
     renderMvrv();
+    renderScorecard();
     if ($('#tab-calc').classList.contains('active')) renderCalc();
+  });
+  $('#btnScorecardRefresh').addEventListener('click', () => fetchScorecard());
+  $('#mayerCustom').addEventListener('input', (e) => {
+    const v = e.target.value.trim();
+    state.scorecard = state.scorecard || {};
+    state.scorecard.mayerCustom = v === '' ? null : num(v);
+    save();
+    renderScorecard();
+  });
+  $('#fngCustom').addEventListener('input', (e) => {
+    const v = e.target.value.trim();
+    state.scorecard = state.scorecard || {};
+    state.scorecard.fngCustom = v === '' ? null : num(v);
+    save();
+    renderScorecard();
   });
   $('#calcMvrvTip').addEventListener('click', (e) => {
     const mult = parseFloat(e.target.dataset.applyMult);
@@ -1115,4 +1280,5 @@ const savedTab = localStorage.getItem(STORE_KEY + '-tab');
 if (savedTab && savedTab !== 'dashboard') $(`#tabs button[data-tab="${savedTab}"]`)?.click();
 if (!state.priceTime || Date.now() - state.priceTime > 60000 || !state.pricesByCur?.usd) refreshPrices(true);
 if (!state.mvrv?.time || Date.now() - state.mvrv.time > 6 * 3600000) fetchMvrv(true);
+if (!state.scorecard?.mayer?.time || Date.now() - state.scorecard.mayer.time > 3600000 || !state.scorecard?.fng?.time || Date.now() - state.scorecard.fng.time > 3600000) fetchScorecard(true);
 setInterval(() => { if (!document.hidden) refreshPrices(true); }, 5 * 60000);

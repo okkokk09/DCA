@@ -81,6 +81,25 @@
         <div id="mvrvVerdict"></div>
         <div class="chart-box small mt"><canvas id="chartMvrv"></canvas></div>
       </div>
+      <div class="panel" id="scorecardPanel">
+        <div class="panel-head">
+          <div>
+            <h2>Composite Valuation Scorecard (ตัวชี้วัดความคุ้มค่า BTC แบบรวม 3 ตัว)</h2>
+            <small class="muted" id="scorecardMeta">MVRV Z-Score 50% · Mayer Multiple 25% · Fear &amp; Greed 25%</small>
+          </div>
+          <div class="row-gap wrap">
+            <label class="inline-lbl">Mayer เอง
+              <input type="number" id="mayerCustom" step="0.01" placeholder="อัตโนมัติ" />
+            </label>
+            <label class="inline-lbl">F&amp;G เอง
+              <input type="number" id="fngCustom" step="1" min="0" max="100" placeholder="อัตโนมัติ" />
+            </label>
+            <button id="btnScorecardRefresh" class="btn ghost sm" title="อัปเดตตัวชี้วัดทั้งหมด">⟳ อัปเดต</button>
+          </div>
+        </div>
+        <div id="scorecardGrid" class="score-grid"></div>
+        <div id="scorecardSummary" class="mt"></div>
+      </div>
       <div class="panel">
         <div class="panel-head">
           <h2>ราคาซื้อแต่ละไม้ vs ต้นทุนเฉลี่ย</h2>
