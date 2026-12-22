@@ -38,10 +38,17 @@ function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
     if (s && Array.isArray(s.assets)) {
-      return { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, ...s };
+      const merged = { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, ...s };
+      if (!merged.seededReceipt1) {
+        const onlyBroken = merged.txs.length === 0 || (merged.txs.length === 1 && (Math.abs(merged.txs[0].qty - 0.00000065) < 1e-10 || Math.abs(merged.txs[0].qty - 0.02218771) < 1e-8));
+        if (onlyBroken) merged.txs = structuredClone(DEFAULT_TXS);
+        merged.seededReceipt1 = true;
+        localStorage.setItem(STORE_KEY, JSON.stringify(merged));
+      }
+      return merged;
     }
   } catch (e) { /* ignore */ }
-  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: structuredClone(DEFAULT_TXS), pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null };
+  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: structuredClone(DEFAULT_TXS), pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, seededReceipt1: true };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
