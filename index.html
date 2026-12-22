@@ -110,20 +110,11 @@
               <option value="USD">USD ($)</option>
             </select>
           </label>
-          <label>จำนวนเงิน (<span class="txCurLabel">THB</span>)<input type="number" id="txFiat" step="any" min="0" placeholder="เช่น 1000" /></label>
-          <label>สกุลเงินราคา
-            <select id="txPriceCur">
-              <option value="USD">USD ($)</option>
-              <option value="THB">THB (฿)</option>
-            </select>
-          </label>
-          <label>ราคาต่อเหรียญ (<span class="txPriceCurLabel">USD</span>)<input type="number" id="txPrice" step="any" min="0" placeholder="ราคาตอนซื้อ" /></label>
-          <label id="txFxWrap">เรท USD/THB<input type="number" id="txFx" step="any" min="0" placeholder="34.50" /></label>
-          <label>จำนวนเหรียญที่ได้<input type="number" id="txQty" step="any" min="0" placeholder="คำนวณอัตโนมัติ" /></label>
+          <label>จำนวนเงินที่จ่าย (<span class="txCurLabel">THB</span>)<input type="number" id="txFiat" step="any" min="0" placeholder="เช่น 1000" required /></label>
+          <label>จำนวนเหรียญที่ได้<input type="number" id="txQty" step="any" min="0" placeholder="เช่น 0.00064879" required /></label>
           <label>ค่าธรรมเนียม (<span class="txCurLabel">THB</span>)<input type="number" id="txFee" step="any" min="0" value="0" /></label>
-          <label class="span-2">หมายเหตุ<input type="text" id="txNote" placeholder="เช่น Bitkub, Binance TH, ซื้อตอนตลาดดิ่ง" /></label>
+          <label class="span-2">หมายเหตุ<input type="text" id="txNote" placeholder="เช่น Bitkub, Binance TH" /></label>
           <div class="form-actions span-full">
-            <button type="button" id="btnUseNow" class="btn ghost">ใช้ราคาปัจจุบัน</button>
             <span class="hint" id="txHint"></span>
             <span class="spacer"></span>
             <button type="button" id="btnCancelEdit" class="btn ghost hidden">ยกเลิกแก้ไข</button>

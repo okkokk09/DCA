@@ -39,10 +39,10 @@ function loadState() {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
     if (s && Array.isArray(s.assets)) {
       const merged = { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, ...s };
-      if (!merged.seededReceipt1) {
-        const onlyBroken = merged.txs.length === 0 || (merged.txs.length === 1 && (Math.abs(merged.txs[0].qty - 0.00000065) < 1e-10 || Math.abs(merged.txs[0].qty - 0.02218771) < 1e-8));
+      if (!merged.seededReceipt2) {
+        const onlyBroken = merged.txs.length === 0 || (merged.txs.length === 1 && merged.txs[0].id !== 'init-btc-1' && (Math.abs(merged.txs[0].fiat - 1081.32) < 1 || Math.abs(merged.txs[0].qty - 0.00000065) < 1e-10 || Math.abs(merged.txs[0].qty - 0.02218771) < 1e-8));
         if (onlyBroken) merged.txs = structuredClone(DEFAULT_TXS);
-        merged.seededReceipt1 = true;
+        merged.seededReceipt2 = true;
         localStorage.setItem(STORE_KEY, JSON.stringify(merged));
       }
       return merged;
@@ -485,39 +485,25 @@ function renderTxTable() {
   }).join('');
 }
 
-function txAutoCalc() {
-  const fiat = num($('#txFiat').value), price = num($('#txPrice').value), qty = num($('#txQty').value);
-  const tc = $('#txCur').value, pc = $('#txPriceCur').value;
-  const fx = num($('#txFx').value) || state.fxRate || 34.5;
-  const toPriceCur = (v) => (tc === pc ? v : tc === 'THB' ? v / fx : v * fx);
-  const toFiatCur = (v) => (tc === pc ? v : pc === 'USD' ? v * fx : v / fx);
-  if (price > 0) {
-    if (lastEdited === 'fiat' && fiat > 0) $('#txQty').value = +(toPriceCur(fiat) / price).toFixed(10);
-    else if (lastEdited === 'qty' && qty > 0) $('#txFiat').value = +toFiatCur(qty * price).toFixed(2);
-  } else if (fiat > 0 && qty > 0 && lastEdited !== 'price') {
-    $('#txPrice').value = +(toPriceCur(fiat) / qty).toFixed(8);
-  }
-  updateTxHint();
-}
 function updateTxCurLabel() {
-  const c = $('#txCur').value, pc = $('#txPriceCur').value;
+  const c = $('#txCur').value;
   $$('.txCurLabel').forEach((e) => (e.textContent = c));
-  $$('.txPriceCurLabel').forEach((e) => (e.textContent = pc));
-  $('#txFxWrap').classList.toggle('hidden', c === pc);
-  if (c !== pc && !num($('#txFx').value) && state.fxRate) $('#txFx').value = +state.fxRate.toFixed(2);
-  const p = getPrice($('#txAsset').value, pc);
-  $('#txPrice').placeholder = p ? 'ปัจจุบัน ' + fmt(p, 0, 6) : 'ราคาตอนซื้อ';
 }
 function updateTxHint() {
   const aid = $('#txAsset').value; const s = calcAsset(aid);
   const tc = $('#txCur').value;
-  const fiat = convert(num($('#txFiat').value), tc), qty = num($('#txQty').value), fee = convert(num($('#txFee').value), tc);
+  const fiatRaw = num($('#txFiat').value), qty = num($('#txQty').value), feeRaw = num($('#txFee').value);
   const hint = $('#txHint');
-  if ($('#txType').value !== 'buy' || !(qty > 0) || editingId) { hint.textContent = ''; return; }
+  if (!(fiatRaw > 0 && qty > 0)) { hint.textContent = ''; return; }
+  const unitInTc = (fiatRaw + feeRaw) / qty;
+  const unitShow = convert(unitInTc, tc, state.priceCurrency);
+  const unitHtml = `ราคาทุนไม้นี้ ≈ <b>${priceMoney(unitShow)}</b>`;
+  if ($('#txType').value !== 'buy' || editingId) { hint.innerHTML = unitHtml; return; }
+  const fiat = convert(fiatRaw, tc), fee = convert(feeRaw, tc);
   const newAvg = (s.cost + fiat + fee) / (s.qty + qty);
   const newAvgP = convert(newAvg, state.currency, state.priceCurrency);
   const ch = s.avgPrice > 0 ? ((newAvgP - s.avgPrice) / s.avgPrice) * 100 : null;
-  hint.innerHTML = `หลังไม้นี้ ต้นทุนเฉลี่ย ≈ <b>${priceMoney(newAvgP)}</b> ${ch != null ? `<span class="${cls(-ch)}">(${pct(ch)})</span>` : ''}`;
+  hint.innerHTML = `${unitHtml} · หลังไม้นี้ต้นทุนเฉลี่ย ≈ <b>${priceMoney(newAvgP)}</b> ${ch != null ? `<span class="${cls(-ch)}">(${pct(ch)})</span>` : ''}`;
 }
 
 function resetTxForm() {
@@ -525,32 +511,23 @@ function resetTxForm() {
   $('#txForm').reset();
   $('#txDate').value = today();
   $('#txCur').value = state.currency;
-  $('#txPriceCur').value = state.priceCurrency;
-  $('#txFx').value = state.fxRate ? +state.fxRate.toFixed(2) : '';
   $('#txFee').value = 0;
   $('#txFormTitle').textContent = 'บันทึกไม้ใหม่';
   $('#btnSaveTx').textContent = '+ บันทึกไม้';
   $('#btnCancelEdit').classList.add('hidden');
   $('#txHint').textContent = '';
-  lastEdited = 'fiat';
   updateTxCurLabel();
 }
 
 function onTxSubmit(e) {
   e.preventDefault();
-  const fiat = num($('#txFiat').value), price = num($('#txPrice').value);
-  const tc = $('#txCur').value, pc = $('#txPriceCur').value;
-  const fx = num($('#txFx').value) || state.fxRate || 34.5;
-  let qty = num($('#txQty').value);
-  if (!(qty > 0) && fiat > 0 && price > 0) {
-    const fiatInPc = tc === pc ? fiat : tc === 'THB' ? fiat / fx : fiat * fx;
-    qty = fiatInPc / price;
-  }
-  if (!(qty > 0) || !(fiat > 0)) { toast('กรอกจำนวนเงิน และราคาหรือจำนวนเหรียญให้ครบ'); return; }
-  const effPricePc = price > 0 ? price : (tc === pc ? fiat : tc === 'THB' ? fiat / fx : fiat * fx) / qty;
-  const mktPc = getPrice($('#txAsset').value, pc);
-  if (mktPc > 0 && (effPricePc > mktPc * 5 || effPricePc < mktPc / 5)) {
-    if (!confirm(`ราคาต่อเหรียญ (${money(effPricePc, pc)}) ต่างจากราคาตลาดปัจจุบัน (${money(mktPc, pc)}) มาก\nตรวจสอบสกุลเงินหรือจำนวนเหรียญอีกครั้ง — ต้องการบันทึกต่อหรือไม่?`)) return;
+  const fiat = num($('#txFiat').value), qty = num($('#txQty').value), tc = $('#txCur').value;
+  if (!(qty > 0) || !(fiat > 0)) { toast('กรอกจำนวนเงินที่จ่าย และจำนวนเหรียญที่ได้ให้ครบ'); return; }
+  const priceInTc = fiat / qty;
+  const priceInPc = convert(priceInTc, tc, state.priceCurrency);
+  const mktPc = getPrice($('#txAsset').value, state.priceCurrency);
+  if (mktPc > 0 && (priceInPc > mktPc * 5 || priceInPc < mktPc / 5)) {
+    if (!confirm(`ราคาเฉลี่ยไม้นี้ (${priceMoney(priceInPc)}) ต่างจากราคาตลาดปัจจุบัน (${priceMoney(mktPc)}) มาก\nตรวจสอบจำนวนเงินหรือจำนวนเหรียญอีกครั้ง — ต้องการบันทึกต่อหรือไม่?`)) return;
   }
   const tx = {
     id: editingId || uid(),
@@ -558,8 +535,7 @@ function onTxSubmit(e) {
     type: $('#txType').value,
     date: $('#txDate').value || today(),
     currency: tc,
-    fiat, qty, price: fiat / qty,
-    priceCur: pc, priceInput: price > 0 ? price : undefined, fx: tc !== pc ? fx : undefined,
+    fiat, qty, price: priceInTc,
     fee: num($('#txFee').value),
     note: $('#txNote').value.trim(),
     created: Date.now(),
@@ -591,10 +567,8 @@ function editTx(id) {
   editingId = id;
   $('#txAsset').value = t.assetId; $('#txType').value = t.type; $('#txDate').value = t.date;
   $('#txCur').value = t.currency || 'THB';
-  $('#txPriceCur').value = t.priceCur || t.currency || 'THB';
-  $('#txFx').value = t.fx || (state.fxRate ? +state.fxRate.toFixed(2) : '');
   updateTxCurLabel();
-  $('#txFiat').value = t.fiat; $('#txPrice').value = t.priceInput ?? t.price; $('#txQty').value = t.qty;
+  $('#txFiat').value = t.fiat; $('#txQty').value = t.qty;
   $('#txFee').value = t.fee || 0; $('#txNote').value = t.note || '';
   $('#txFormTitle').textContent = 'แก้ไขรายการ';
   $('#btnSaveTx').textContent = '💾 บันทึกการแก้ไข';
@@ -988,7 +962,7 @@ function setPriceCurrency(cur) {
   if (cur !== 'THB' && cur !== 'USD') return;
   state.priceCurrency = cur;
   save();
-  if (!editingId) { $('#txPriceCur').value = cur; updateTxCurLabel(); }
+  if (!editingId) { $('#txPriceCur') && ($('#txPriceCur').value = cur); updateTxCurLabel(); }
   renderAll();
   if ($('#tab-calc').classList.contains('active')) loadCalcFromPortfolio();
   if ($('#tab-planner').classList.contains('active')) loadPlannerPrice();
@@ -1063,25 +1037,9 @@ function bind() {
   });
 
   // tx form
-  $('#txFiat').addEventListener('input', () => { lastEdited = 'fiat'; txAutoCalc(); });
-  $('#txQty').addEventListener('input', () => { lastEdited = 'qty'; txAutoCalc(); });
-  $('#txPrice').addEventListener('input', () => { txAutoCalc(); });
-  $('#txCur').addEventListener('change', () => { updateTxCurLabel(); txAutoCalc(); });
-  $('#txPriceCur').addEventListener('change', () => { updateTxCurLabel(); txAutoCalc(); });
-  $('#txFx').addEventListener('input', txAutoCalc);
-  ['#txFee', '#txType'].forEach((s) => $(s).addEventListener('input', updateTxHint));
-  $('#txAsset').addEventListener('change', () => {
-    updateTxCurLabel();
-    updateTxHint();
-  });
-  $('#btnUseNow').addEventListener('click', () => {
-    const p = getPrice($('#txAsset').value, $('#txPriceCur').value);
-    if (!p) { toast('ยังไม่มีราคาปัจจุบัน กด “อัปเดตราคา” ก่อน'); return; }
-    $('#txPrice').value = p;
-    if (state.fxRate && !num($('#txFx').value)) $('#txFx').value = +state.fxRate.toFixed(2);
-    $('#txDate').value = today();
-    txAutoCalc();
-  });
+  ['#txFiat', '#txQty', '#txFee', '#txType'].forEach((s) => $(s).addEventListener('input', updateTxHint));
+  $('#txCur').addEventListener('change', () => { updateTxCurLabel(); updateTxHint(); });
+  $('#txAsset').addEventListener('change', updateTxHint);
   $('#txForm').addEventListener('submit', onTxSubmit);
   $('#btnCancelEdit').addEventListener('click', resetTxForm);
   $('#txFilter').addEventListener('change', renderTxTable);
