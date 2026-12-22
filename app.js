@@ -978,6 +978,7 @@ function renderAll() {
   $('#sCurrency').value = state.currency;
   $$('#curToggle button').forEach((b) => b.classList.toggle('active', b.dataset.cur === state.currency));
   $$('#priceCurToggle button').forEach((b) => b.classList.toggle('active', b.dataset.pcur === state.priceCurrency));
+  if (!editingId) updateTxCurLabel();
   if ($('#tab-calc').classList.contains('active')) renderCalc();
   if ($('#tab-planner').classList.contains('active')) renderPlanner();
 }
