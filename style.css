@@ -44,7 +44,18 @@ h2 { font-size: 16px; font-weight: 600; }
   background: linear-gradient(135deg, var(--accent), var(--accent2)); color: #1a1200;
   font-weight: 700; font-size: 24px;
 }
-.top-actions { display: flex; align-items: center; gap: 10px; }
+.top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cur-group { display: inline-flex; align-items: center; gap: 6px; }
+.cur-toggle {
+  display: inline-flex; background: var(--bg2); border: 1px solid var(--line);
+  border-radius: 999px; padding: 2px; gap: 2px;
+}
+.cur-toggle button {
+  background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 13px;
+  padding: 5px 12px; border-radius: 999px; cursor: pointer; font-weight: 600; transition: .15s;
+}
+.cur-toggle button:hover { color: var(--text); }
+.cur-toggle button.active { background: var(--accent); color: #1a1200; }
 
 .tabs {
   display: flex; gap: 6px; padding: 12px 24px; overflow-x: auto;
@@ -118,8 +129,9 @@ main { padding: 20px 24px; max-width: 1400px; margin: 0 auto; }
 .form-grid.two { grid-template-columns: 1fr 1fr; }
 .span-2 { grid-column: span 2; }
 .span-full { grid-column: 1 / -1; }
-label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--muted); }
-label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--text); padding-bottom: 8px; }
+label { display: block; font-size: 13px; color: var(--muted); }
+label:not(.check) > input, label:not(.check) > select { display: block; width: 100%; margin-top: 5px; }
+label.check { display: flex; flex-direction: row; align-items: center; gap: 8px; color: var(--text); padding-bottom: 8px; }
 input, select {
   font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 9px; padding: 8px 10px; outline: none; min-width: 0;

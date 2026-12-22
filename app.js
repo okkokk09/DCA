@@ -22,10 +22,10 @@ function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
     if (s && Array.isArray(s.assets)) {
-      return { currency: 'THB', txs: [], prices: {}, priceCur: null, priceTime: null, ...s };
+      return { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, ...s };
     }
   } catch (e) { /* ignore */ }
-  return { currency: 'THB', assets: structuredClone(DEFAULT_ASSETS), txs: [], prices: {}, priceCur: null, priceTime: null };
+  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -37,17 +37,26 @@ function fmt(n, min = 2, max = min) {
   if (n == null || !isFinite(n)) return '-';
   return n.toLocaleString('th-TH', { minimumFractionDigits: min, maximumFractionDigits: max });
 }
-const sym = () => (state.currency === 'THB' ? '฿' : '$');
-function money(n) {
+const sym = (c = state.currency) => (c === 'THB' ? '฿' : '$');
+function money(n, cur = state.currency) {
   if (n == null || !isFinite(n)) return '-';
   const a = Math.abs(n);
   const d = a === 0 ? 2 : a < 1 ? 6 : a < 100 ? 4 : 2;
-  return (n < 0 ? '-' : '') + sym() + fmt(a, 2, d);
+  return (n < 0 ? '-' : '') + sym(cur) + fmt(a, 2, d);
 }
 const qtyFmt = (n) => (n == null || !isFinite(n) ? '-' : fmt(n, 0, 8));
 const pct = (n) => (n == null || !isFinite(n) ? '-' : (n > 0 ? '+' : '') + fmt(n, 2) + '%');
 const cls = (n) => (n > 0 ? 'pos' : n < 0 ? 'neg' : '');
-const signedMoney = (n) => (n > 0 ? '+' : '') + money(n);
+const signedMoney = (n, cur = state.currency) => (n > 0 ? '+' : '') + money(n, cur);
+const priceMoney = (n) => money(n, state.priceCurrency);
+function convert(val, fromCur, toCur = state.currency) {
+  if (val == null || !isFinite(val)) return val;
+  const f = (fromCur || 'THB').toUpperCase();
+  const t = (toCur || 'THB').toUpperCase();
+  if (f === t) return val;
+  const fx = state.fxRate || 34.5;
+  return f === 'THB' && t === 'USD' ? val / fx : val * fx;
+}
 const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -60,12 +69,15 @@ function toast(msg) {
 }
 
 /* ---------------- Prices ---------------- */
-function getPrice(aid) {
+function getPrice(aid, cur = state.currency) {
   const a = getAsset(aid);
   if (!a) return null;
-  if (a.manualPrice != null && !a.cgId) return a.manualPrice;
-  if (state.priceCur !== state.currency) return null;
-  return state.prices[aid] ?? null;
+  if (!a.cgId) return a.manualPrice != null ? convert(a.manualPrice, a.manualCur || 'THB', cur) : null;
+  const k = cur.toLowerCase();
+  const direct = state.pricesByCur?.[k]?.[aid];
+  if (direct != null) return direct;
+  if (state.priceCur === cur && state.prices?.[aid] != null) return state.prices[aid];
+  return null;
 }
 
 async function refreshPrices(silent) {
@@ -74,21 +86,23 @@ async function refreshPrices(silent) {
   const btn = $('#btnRefresh');
   btn.disabled = true;
   try {
-    const cur = state.currency.toLowerCase();
     const ids = [...new Set(list.map((a) => a.cgId))].join(',');
-    const res = await fetch(`${CG}/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=${cur}&include_24hr_change=true`);
+    const res = await fetch(`${CG}/simple/price?ids=${encodeURIComponent(ids)}&vs_currencies=thb,usd&include_24hr_change=true`);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    if (state.priceCur !== state.currency) state.prices = {};
-    state.change24 = {};
+    const pricesByCur = { thb: {}, usd: {} };
+    const change24ByCur = { thb: {}, usd: {} };
+    let fx = null;
     for (const a of list) {
       const d = data[a.cgId];
-      if (d && d[cur] != null) {
-        state.prices[a.id] = d[cur];
-        state.change24[a.id] = d[cur + '_24h_change'];
-      }
+      if (!d) continue;
+      if (d.thb != null) { pricesByCur.thb[a.id] = d.thb; change24ByCur.thb[a.id] = d.thb_24h_change; }
+      if (d.usd != null) { pricesByCur.usd[a.id] = d.usd; change24ByCur.usd[a.id] = d.usd_24h_change; }
+      if (!fx && d.thb > 0 && d.usd > 0) fx = d.thb / d.usd;
     }
-    state.priceCur = state.currency;
+    state.pricesByCur = pricesByCur;
+    state.change24ByCur = change24ByCur;
+    if (fx) state.fxRate = fx;
     state.priceTime = Date.now();
     save();
     renderAll();
@@ -104,8 +118,10 @@ async function refreshPrices(silent) {
 
 function renderPriceStatus() {
   const el = $('#priceStatus');
-  if (!state.priceTime || state.priceCur !== state.currency) { el.textContent = 'ยังไม่มีราคาล่าสุด'; return; }
-  el.textContent = 'ราคา ณ ' + new Date(state.priceTime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+  if (!state.priceTime) { el.textContent = 'ยังไม่มีราคาล่าสุด'; return; }
+  const t = new Date(state.priceTime).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' });
+  const fx = state.fxRate ? ` · 1 USD ≈ ฿${fmt(state.fxRate, 2)}` : '';
+  el.textContent = `ราคา ณ ${t}${fx}`;
 }
 
 /* ---------------- Core calculation (Average cost method) ---------------- */
@@ -116,32 +132,38 @@ function calcAsset(aid) {
   let qty = 0, cost = 0, realized = 0, invested = 0, buys = 0;
   const rows = [];
   for (const t of txs) {
-    const fee = num(t.fee);
+    const tc = t.currency || 'THB';
+    const fiat = convert(t.fiat, tc);
+    const fee = convert(num(t.fee), tc);
+    const priceDisp = convert(t.price, tc);
     let realizedTx = null;
     if (t.type === 'buy') {
       qty += t.qty;
-      cost += t.fiat + fee;
-      invested += t.fiat + fee;
+      cost += fiat + fee;
+      invested += fiat + fee;
       buys++;
     } else {
       const avg = qty > 0 ? cost / qty : 0;
       const q = Math.min(t.qty, qty);
-      realizedTx = t.fiat - fee - avg * q;
+      realizedTx = fiat - fee - avg * q;
       realized += realizedTx;
       cost -= avg * q;
       qty -= q;
       if (qty < 1e-12) { qty = 0; cost = 0; }
     }
-    rows.push({ t, qty, cost, avg: qty > 0 ? cost / qty : 0, realizedTx });
+    rows.push({ t, fiatDisp: fiat, feeDisp: fee, priceDisp, qty, cost, avg: qty > 0 ? cost / qty : 0, realizedTx });
   }
-  const price = getPrice(aid);
+  const price = getPrice(aid, state.priceCurrency);
+  const priceBase = getPrice(aid, state.currency);
   const avg = qty > 0 ? cost / qty : 0;
-  const value = price != null ? qty * price : null;
+  const avgPrice = convert(avg, state.currency, state.priceCurrency);
+  const value = priceBase != null ? qty * priceBase : null;
   const pnl = value != null ? value - cost : null;
   return {
-    rows, qty, cost, avg, realized, invested, buys, price, value, pnl,
+    rows: rows.map((r) => ({ ...r, avgPrice: convert(r.avg, state.currency, state.priceCurrency), priceShow: convert(r.priceDisp, state.currency, state.priceCurrency) })),
+    qty, cost, avg, avgPrice, realized, invested, buys, price, priceBase, value, pnl,
     pnlPct: pnl != null && cost > 0 ? (pnl / cost) * 100 : null,
-    diffPct: price != null && avg > 0 ? ((price - avg) / avg) * 100 : null,
+    diffPct: price != null && avgPrice > 0 ? ((price - avgPrice) / avgPrice) * 100 : null,
   };
 }
 
@@ -159,6 +181,7 @@ function fillAssetSelects() {
   f.innerHTML = '<option value="">ทุกสินทรัพย์</option>' + opts;
   f.value = getAsset(fv) ? fv : '';
   $$('.curLabel').forEach((e) => (e.textContent = state.currency));
+  $$('.priceCurLabel').forEach((e) => (e.textContent = state.priceCurrency));
 }
 
 /* ---------------- Dashboard ---------------- */
@@ -184,10 +207,10 @@ function renderDashboard() {
   if (!state.assets.length) { wrap.innerHTML = '<div class="empty">ไม่มีสินทรัพย์ เพิ่มได้ที่แท็บตั้งค่า</div>'; }
   else {
     wrap.innerHTML = stats.map(({ a, s }) => {
-      const ch = state.change24?.[a.id];
+      const ch = state.change24ByCur?.[state.priceCurrency.toLowerCase()]?.[a.id];
       const priceHtml = a.cgId
-        ? `<b>${money(s.price)}</b> ${ch != null && state.priceCur === state.currency ? `<small class="${cls(ch)}">${pct(ch)} 24ชม.</small>` : ''}`
-        : `<span class="manual-price"><input type="number" step="any" data-manual="${a.id}" value="${a.manualPrice ?? ''}" placeholder="กรอกราคา"></span>`;
+        ? `<b>${priceMoney(s.price)}</b> ${ch != null ? `<small class="${cls(ch)}">${pct(ch)} 24ชม.</small>` : ''}`
+        : `<span class="manual-price"><input type="number" step="any" data-manual="${a.id}" value="${s.price != null ? +s.price.toPrecision(8) : ''}" placeholder="กรอกราคา (${state.priceCurrency})"></span>`;
       let tip = '';
       if (s.qty > 0 && s.diffPct != null) {
         if (s.diffPct < 0) tip = `<div class="tip good">📉 ราคาต่ำกว่าต้นทุนเฉลี่ย ${fmt(-s.diffPct)}% — ไม้ถัดไปจะช่วย <b>ดึงต้นทุนลง</b> (ลองคำนวณในแท็บ “คำนวณไม้ถัดไป”)</div>`;
@@ -195,11 +218,12 @@ function renderDashboard() {
         else tip = `<div class="tip">📈 ราคาสูงกว่าต้นทุน ${fmt(s.diffPct)}% — DCA ตามแผนต่อได้</div>`;
       } else if (s.buys === 0) tip = `<div class="tip">ยังไม่มีไม้ — เริ่มบันทึกในแท็บ “บันทึกไม้”</div>`;
       const sats = a.symbol === 'BTC' && s.qty > 0 ? `<small>${fmt(s.qty * 1e8, 0)} sats</small>` : '';
+      const avgSub = s.qty > 0 && state.priceCurrency !== state.currency ? `<small>${money(s.avg)}</small>` : '';
       return `<div class="asset-card" style="--c:${a.color}">
         <div class="top"><span class="sym">${esc(a.symbol)} <small class="muted">${esc(a.name)}</small></span><span>${priceHtml}</span></div>
         <div class="grid">
           <div><small>ถืออยู่</small><b>${qtyFmt(s.qty)}</b> ${sats}</div>
-          <div><small>ต้นทุนเฉลี่ย</small><b>${s.qty > 0 ? money(s.avg) : '-'}</b></div>
+          <div><small>ต้นทุนเฉลี่ย</small><b>${s.qty > 0 ? priceMoney(s.avgPrice) : '-'}</b> ${avgSub}</div>
           <div><small>ต้นทุนรวม</small><b>${money(s.cost)}</b></div>
           <div><small>มูลค่า</small><b>${money(s.value)}</b></div>
           <div><small>กำไร/ขาดทุน</small><b class="${cls(s.pnl)}">${s.pnl != null && s.qty > 0 ? signedMoney(s.pnl) + ' (' + pct(s.pnlPct) + ')' : '-'}</b></div>
@@ -239,15 +263,15 @@ function renderHistoryChart() {
   if (!has) { drawChart('history', '#chartHistory', null); return; }
   const labels = s.rows.map((r) => r.t.date);
   const datasets = [
-    { type: 'line', label: 'ต้นทุนเฉลี่ย', data: s.rows.map((r) => r.avg || null), borderColor: '#ffb547', backgroundColor: '#ffb547', stepped: true, pointRadius: 0, borderWidth: 2 },
-    { type: 'line', showLine: false, label: 'ราคาซื้อแต่ละไม้', data: s.rows.map((r) => (r.t.type === 'buy' ? r.t.price : null)), backgroundColor: '#22c55e', borderColor: '#22c55e', pointRadius: 5 },
-    { type: 'line', showLine: false, label: 'ราคาขาย', data: s.rows.map((r) => (r.t.type === 'sell' ? r.t.price : null)), backgroundColor: '#ef4444', borderColor: '#ef4444', pointRadius: 5 },
+    { type: 'line', label: 'ต้นทุนเฉลี่ย', data: s.rows.map((r) => r.avgPrice || null), borderColor: '#ffb547', backgroundColor: '#ffb547', stepped: true, pointRadius: 0, borderWidth: 2 },
+    { type: 'line', showLine: false, label: 'ราคาซื้อแต่ละไม้', data: s.rows.map((r) => (r.t.type === 'buy' ? r.priceShow : null)), backgroundColor: '#22c55e', borderColor: '#22c55e', pointRadius: 5 },
+    { type: 'line', showLine: false, label: 'ราคาขาย', data: s.rows.map((r) => (r.t.type === 'sell' ? r.priceShow : null)), backgroundColor: '#ef4444', borderColor: '#ef4444', pointRadius: 5 },
   ];
   if (s.price != null) datasets.push({ type: 'line', label: 'ราคาปัจจุบัน', data: labels.map(() => s.price), borderColor: '#3b82f6', borderDash: [6, 4], pointRadius: 0, borderWidth: 1.5 });
   if (!s.rows.some((r) => r.t.type === 'sell')) datasets.splice(2, 1);
   drawChart('history', '#chartHistory', {
     data: { labels, datasets },
-    options: { scales: { y: { ticks: { callback: (v) => money(v) } } }, plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${money(c.raw)}` } } } },
+    options: { scales: { y: { ticks: { callback: (v) => priceMoney(v) } } }, plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${priceMoney(c.raw)}` } } } },
   });
 }
 
@@ -275,27 +299,28 @@ function renderTxTable() {
   for (const a of state.assets) {
     if (filter && a.id !== filter) continue;
     const s = calcAsset(a.id);
-    s.rows.forEach((r, i) => all.push({ ...r, a, idx: i + 1, price: s.price }));
+    s.rows.forEach((r, i) => all.push({ ...r, a, idx: i + 1, priceBase: s.priceBase }));
   }
   all.sort((x, y) => -byDate(x.t, y.t));
   $('#txEmpty').classList.toggle('hidden', all.length > 0);
   $('#txTable tbody').innerHTML = all.map((r) => {
     const t = r.t;
     let pl = '-';
-    if (t.type === 'buy' && r.price != null) {
-      const v = t.qty * r.price - t.fiat - num(t.fee);
-      const p = ((r.price - t.price) / t.price) * 100;
+    if (t.type === 'buy' && r.priceBase != null) {
+      const v = t.qty * r.priceBase - r.fiatDisp - r.feeDisp;
+      const p = ((r.priceBase - r.priceDisp) / r.priceDisp) * 100;
       pl = `<span class="${cls(v)}">${signedMoney(v)} (${pct(p)})</span>`;
     } else if (t.type === 'sell' && r.realizedTx != null) {
       pl = `<span class="${cls(r.realizedTx)}">${signedMoney(r.realizedTx)} <small>ขายแล้ว</small></span>`;
     }
+    const origTag = (t.currency || 'THB') !== state.currency ? ` <small class="muted">(${t.currency})</small>` : '';
     return `<tr>
       <td class="muted">${r.idx}</td><td>${t.date}</td>
       <td><span class="badge ${t.type}">${t.type === 'buy' ? 'ซื้อ' : 'ขาย'}</span></td>
       <td><span class="dot" style="background:${r.a.color}"></span>${esc(r.a.symbol)}${t.note ? ` <small class="muted" title="${esc(t.note)}">📝</small>` : ''}</td>
-      <td class="r">${money(t.fiat)}</td><td class="r">${money(t.price)}</td><td class="r">${qtyFmt(t.qty)}</td>
-      <td class="r">${num(t.fee) ? money(num(t.fee)) : '-'}</td>
-      <td class="r"><b>${r.qty > 0 ? money(r.avg) : '-'}</b></td><td class="r">${qtyFmt(r.qty)}</td>
+      <td class="r">${money(r.fiatDisp)}${origTag}</td><td class="r">${priceMoney(r.priceShow)}</td><td class="r">${qtyFmt(t.qty)}</td>
+      <td class="r">${r.feeDisp ? money(r.feeDisp) : '-'}</td>
+      <td class="r"><b>${r.qty > 0 ? priceMoney(r.avgPrice) : '-'}</b></td><td class="r">${qtyFmt(r.qty)}</td>
       <td class="r">${pl}</td>
       <td class="r"><button class="btn sm ghost" data-edit="${t.id}">แก้</button> <button class="btn sm danger" data-del="${t.id}">ลบ</button></td>
     </tr>`;
@@ -304,50 +329,74 @@ function renderTxTable() {
 
 function txAutoCalc() {
   const fiat = num($('#txFiat').value), price = num($('#txPrice').value), qty = num($('#txQty').value);
+  const tc = $('#txCur').value, pc = $('#txPriceCur').value;
+  const fx = num($('#txFx').value) || state.fxRate || 34.5;
+  const toPriceCur = (v) => (tc === pc ? v : tc === 'THB' ? v / fx : v * fx);
+  const toFiatCur = (v) => (tc === pc ? v : pc === 'USD' ? v * fx : v / fx);
   if (price > 0) {
-    if (lastEdited === 'fiat' && fiat > 0) $('#txQty').value = +(fiat / price).toFixed(10);
-    else if (lastEdited === 'qty' && qty > 0) $('#txFiat').value = +(qty * price).toFixed(2);
+    if (lastEdited === 'fiat' && fiat > 0) $('#txQty').value = +(toPriceCur(fiat) / price).toFixed(10);
+    else if (lastEdited === 'qty' && qty > 0) $('#txFiat').value = +toFiatCur(qty * price).toFixed(2);
   } else if (fiat > 0 && qty > 0 && lastEdited !== 'price') {
-    $('#txPrice').value = +(fiat / qty).toFixed(8);
+    $('#txPrice').value = +(toPriceCur(fiat) / qty).toFixed(8);
   }
   updateTxHint();
 }
+function updateTxCurLabel() {
+  const c = $('#txCur').value, pc = $('#txPriceCur').value;
+  $$('.txCurLabel').forEach((e) => (e.textContent = c));
+  $$('.txPriceCurLabel').forEach((e) => (e.textContent = pc));
+  $('#txFxWrap').classList.toggle('hidden', c === pc);
+  if (c !== pc && !num($('#txFx').value) && state.fxRate) $('#txFx').value = +state.fxRate.toFixed(2);
+  const p = getPrice($('#txAsset').value, pc);
+  $('#txPrice').placeholder = p ? 'ปัจจุบัน ' + fmt(p, 0, 6) : 'ราคาตอนซื้อ';
+}
 function updateTxHint() {
   const aid = $('#txAsset').value; const s = calcAsset(aid);
-  const fiat = num($('#txFiat').value), price = num($('#txPrice').value), qty = num($('#txQty').value), fee = num($('#txFee').value);
+  const tc = $('#txCur').value;
+  const fiat = convert(num($('#txFiat').value), tc), qty = num($('#txQty').value), fee = convert(num($('#txFee').value), tc);
   const hint = $('#txHint');
   if ($('#txType').value !== 'buy' || !(qty > 0) || editingId) { hint.textContent = ''; return; }
   const newAvg = (s.cost + fiat + fee) / (s.qty + qty);
-  const ch = s.avg > 0 ? ((newAvg - s.avg) / s.avg) * 100 : null;
-  hint.innerHTML = `หลังไม้นี้ ต้นทุนเฉลี่ย ≈ <b>${money(newAvg)}</b> ${ch != null ? `<span class="${cls(-ch)}">(${pct(ch)})</span>` : ''}${price > 0 ? '' : ''}`;
+  const newAvgP = convert(newAvg, state.currency, state.priceCurrency);
+  const ch = s.avgPrice > 0 ? ((newAvgP - s.avgPrice) / s.avgPrice) * 100 : null;
+  hint.innerHTML = `หลังไม้นี้ ต้นทุนเฉลี่ย ≈ <b>${priceMoney(newAvgP)}</b> ${ch != null ? `<span class="${cls(-ch)}">(${pct(ch)})</span>` : ''}`;
 }
 
 function resetTxForm() {
   editingId = null;
   $('#txForm').reset();
   $('#txDate').value = today();
+  $('#txCur').value = state.currency;
+  $('#txPriceCur').value = state.priceCurrency;
+  $('#txFx').value = state.fxRate ? +state.fxRate.toFixed(2) : '';
   $('#txFee').value = 0;
   $('#txFormTitle').textContent = 'บันทึกไม้ใหม่';
   $('#btnSaveTx').textContent = '+ บันทึกไม้';
   $('#btnCancelEdit').classList.add('hidden');
   $('#txHint').textContent = '';
   lastEdited = 'fiat';
-  const p = getPrice($('#txAsset').value);
-  $('#txPrice').placeholder = p ? 'ปัจจุบัน ' + fmt(p, 0, 6) : 'ราคาตอนซื้อ';
+  updateTxCurLabel();
 }
 
 function onTxSubmit(e) {
   e.preventDefault();
   const fiat = num($('#txFiat').value), price = num($('#txPrice').value);
+  const tc = $('#txCur').value, pc = $('#txPriceCur').value;
+  const fx = num($('#txFx').value) || state.fxRate || 34.5;
   let qty = num($('#txQty').value);
-  if (!(qty > 0) && fiat > 0 && price > 0) qty = fiat / price;
+  if (!(qty > 0) && fiat > 0 && price > 0) {
+    const fiatInPc = tc === pc ? fiat : tc === 'THB' ? fiat / fx : fiat * fx;
+    qty = fiatInPc / price;
+  }
   if (!(qty > 0) || !(fiat > 0)) { toast('กรอกจำนวนเงิน และราคาหรือจำนวนเหรียญให้ครบ'); return; }
   const tx = {
     id: editingId || uid(),
     assetId: $('#txAsset').value,
     type: $('#txType').value,
     date: $('#txDate').value || today(),
-    fiat, qty, price: price > 0 ? price : fiat / qty,
+    currency: tc,
+    fiat, qty, price: fiat / qty,
+    priceCur: pc, priceInput: price > 0 ? price : undefined, fx: tc !== pc ? fx : undefined,
     fee: num($('#txFee').value),
     note: $('#txNote').value.trim(),
     created: Date.now(),
@@ -378,7 +427,11 @@ function editTx(id) {
   if (!t) return;
   editingId = id;
   $('#txAsset').value = t.assetId; $('#txType').value = t.type; $('#txDate').value = t.date;
-  $('#txFiat').value = t.fiat; $('#txPrice').value = t.price; $('#txQty').value = t.qty;
+  $('#txCur').value = t.currency || 'THB';
+  $('#txPriceCur').value = t.priceCur || t.currency || 'THB';
+  $('#txFx').value = t.fx || (state.fxRate ? +state.fxRate.toFixed(2) : '');
+  updateTxCurLabel();
+  $('#txFiat').value = t.fiat; $('#txPrice').value = t.priceInput ?? t.price; $('#txQty').value = t.qty;
   $('#txFee').value = t.fee || 0; $('#txNote').value = t.note || '';
   $('#txFormTitle').textContent = 'แก้ไขรายการ';
   $('#btnSaveTx').textContent = '💾 บันทึกการแก้ไข';
@@ -396,7 +449,7 @@ function loadCalcFromPortfolio() {
   $('#cMarket').value = p;
   $('#nPrice').value = p;
   $('#tPrice').value = p;
-  if (s.avg && p) $('#tTarget').value = +((s.avg + Math.min(p, s.avg)) / 2).toPrecision(6);
+  if (s.avgPrice && p) $('#tTarget').value = +((s.avgPrice + Math.min(p, s.avgPrice)) / 2).toPrecision(6);
   if (p) { $('#lHigh').value = p; $('#lLow').value = +(p * 0.7).toPrecision(6); }
   renderCalc();
 }
@@ -404,34 +457,38 @@ function loadCalcFromPortfolio() {
 function renderCalc() {
   const Q = num($('#cQty').value), C = num($('#cCost').value);
   const avg = Q > 0 ? C / Q : 0;
-  $('#cAvg').value = Q > 0 ? money(avg) : '-';
+  const avgP = convert(avg, state.currency, state.priceCurrency);
+  $('#cAvg').value = Q > 0 ? priceMoney(avgP) : '-';
 
-  // 1) next buy
+  // 1) next buy (nf in currency, np in priceCurrency)
   const nf = num($('#nFiat').value), np = num($('#nPrice').value);
   if (nf > 0 && np > 0) {
-    const q = nf / np, newAvg = (C + nf) / (Q + q);
-    const ch = avg > 0 ? ((newAvg - avg) / avg) * 100 : null;
+    const q = convert(nf, state.currency, state.priceCurrency) / np;
+    const newAvgP = convert((C + nf) / (Q + q), state.currency, state.priceCurrency);
+    const ch = avgP > 0 ? ((newAvgP - avgP) / avgP) * 100 : null;
     $('#nResult').innerHTML = `
       <div>ได้เหรียญ <b>${qtyFmt(q)}</b></div>
-      <div>ต้นทุนเฉลี่ยใหม่ <span class="big">${money(newAvg)}</span> ${ch != null ? `<span class="${cls(-ch)}">(${pct(ch)})</span>` : ''}</div>
+      <div>ต้นทุนเฉลี่ยใหม่ <span class="big">${priceMoney(newAvgP)}</span> ${ch != null ? `<span class="${cls(-ch)}">(${pct(ch)})</span>` : ''}</div>
       <div class="muted small">ถือรวม ${qtyFmt(Q + q)} · ต้นทุนรวม ${money(C + nf)}</div>`;
   } else $('#nResult').innerHTML = '<span class="muted">กรอกจำนวนเงินและราคา</span>';
 
-  // 2) target average:  X = (T·Q − C) / (1 − T/P)
+  // 2) target average:  X_p = (T·Q − C_p) / (1 − T/P)
   const T = num($('#tTarget').value), P = num($('#tPrice').value);
   const out = $('#tResult');
   if (!(Q > 0)) out.innerHTML = '<span class="muted">ต้องมีเหรียญที่ถืออยู่ก่อน</span>';
   else if (!(T > 0 && P > 0)) out.innerHTML = '<span class="muted">กรอกต้นทุนเป้าหมายและราคาซื้อ</span>';
-  else if (Math.abs(T - avg) < 1e-9) out.innerHTML = 'ต้นทุนเฉลี่ยตอนนี้เท่ากับเป้าหมายแล้ว 🎉';
-  else if (!((P < T && T < avg) || (P > T && T > avg))) {
-    out.innerHTML = T < avg
-      ? `<span class="neg">เป็นไปไม่ได้</span> — ต้องซื้อที่ราคา <b>ต่ำกว่า</b> ${money(T)} จึงจะดึงต้นทุนลงไปถึงเป้าได้`
-      : `<span class="neg">เป็นไปไม่ได้</span> — ต้องซื้อที่ราคา <b>สูงกว่า</b> ${money(T)}`;
+  else if (Math.abs(T - avgP) < 1e-9) out.innerHTML = 'ต้นทุนเฉลี่ยตอนนี้เท่ากับเป้าหมายแล้ว 🎉';
+  else if (!((P < T && T < avgP) || (P > T && T > avgP))) {
+    out.innerHTML = T < avgP
+      ? `<span class="neg">เป็นไปไม่ได้</span> — ต้องซื้อที่ราคา <b>ต่ำกว่า</b> ${priceMoney(T)} จึงจะดึงต้นทุนลงไปถึงเป้าได้`
+      : `<span class="neg">เป็นไปไม่ได้</span> — ต้องซื้อที่ราคา <b>สูงกว่า</b> ${priceMoney(T)}`;
   } else {
-    const X = (T * Q - C) / (1 - T / P);
+    const C_p = convert(C, state.currency, state.priceCurrency);
+    const X_p = (T * Q - C_p) / (1 - T / P);
+    const X = convert(X_p, state.priceCurrency, state.currency);
     out.innerHTML = `
       <div>ต้องลงเงินเพิ่ม <span class="big">${money(X)}</span></div>
-      <div>ได้เหรียญ <b>${qtyFmt(X / P)}</b> ที่ราคา ${money(P)}</div>
+      <div>ได้เหรียญ <b>${qtyFmt(X_p / P)}</b> ที่ราคา ${priceMoney(P)}</div>
       <div class="muted small">เงินลงรวมจะเป็น ${money(C + X)} (เพิ่ม ${fmt((X / C) * 100)}% จากเดิม)</div>`;
   }
 
@@ -452,10 +509,10 @@ function renderLadder(Q, C) {
   for (let i = 0; i < n; i++) {
     const price = n === 1 ? hi : hi - ((hi - lo) * i) / (n - 1);
     const amt = (budget * weights[i]) / wsum;
-    const qq = amt / price;
+    const qq = convert(amt, state.currency, state.priceCurrency) / price;
     q += qq; c += amt;
-    rows += `<tr><td>${i + 1}</td><td class="r">${money(price)}</td><td class="r ${cls(price - hi)}">${pct(((price - hi) / hi) * 100)}</td>
-      <td class="r">${money(amt)}</td><td class="r">${qtyFmt(qq)}</td><td class="r"><b>${money(c / q)}</b></td></tr>`;
+    rows += `<tr><td>${i + 1}</td><td class="r">${priceMoney(price)}</td><td class="r ${cls(price - hi)}">${pct(((price - hi) / hi) * 100)}</td>
+      <td class="r">${money(amt)}</td><td class="r">${qtyFmt(qq)}</td><td class="r"><b>${priceMoney(convert(c / q, state.currency, state.priceCurrency))}</b></td></tr>`;
   }
   tbody.innerHTML = rows;
 }
@@ -491,26 +548,27 @@ function renderPlanner() {
   const rows = [];
   const startDate = new Date();
   prices.forEach((p, i) => {
-    const avgNow = q > 0 ? c / q : Infinity;
+    const avgNow = q > 0 ? convert(c / q, state.currency, state.priceCurrency) : Infinity;
     const amt = smart && p < avgNow ? amount * mult : amount;
-    const qq = amt / p;
+    const qq = convert(amt, state.currency, state.priceCurrency) / p;
     q += qq; c += amt; invested += amt;
     const d = new Date(startDate.getTime() + i * freq * DAY);
-    rows.push({ i: i + 1, d, p, amt, qq, q, c, avg: c / q, value: q * p });
+    const val = q * convert(p, state.priceCurrency, state.currency);
+    rows.push({ i: i + 1, d, p, amt, qq, q, c, avg: convert(c / q, state.currency, state.priceCurrency), value: val });
   });
 
   const last = rows[rows.length - 1];
   $('#planSummary').innerHTML = last ? `
     <div class="card"><div class="label">เงินลงใหม่ทั้งหมด</div><div class="value">${money(invested)}</div><div class="sub">${rows.length} งวด</div></div>
     <div class="card"><div class="label">เหรียญที่จะมี</div><div class="value">${qtyFmt(last.q)}</div><div class="sub">${inc ? 'รวมที่ถืออยู่' : 'จากแผนนี้'}</div></div>
-    <div class="card"><div class="label">ต้นทุนเฉลี่ยปลายแผน</div><div class="value">${money(last.avg)}</div><div class="sub">ราคาปลาย ${money(last.p)}</div></div>
+    <div class="card"><div class="label">ต้นทุนเฉลี่ยปลายแผน</div><div class="value">${priceMoney(last.avg)}</div><div class="sub">ราคาปลาย ${priceMoney(last.p)}</div></div>
     <div class="card"><div class="label">มูลค่า / กำไร ณ ปลายแผน</div><div class="value ${cls(last.value - last.c)}">${money(last.value)}</div><div class="sub ${cls(last.value - last.c)}">${signedMoney(last.value - last.c)} (${pct(((last.value - last.c) / last.c) * 100)})</div></div>`
     : '<div class="card"><div class="label">กรอกราคาเริ่มต้นเพื่อดูผลจำลอง</div></div>';
 
   $('#planTable tbody').innerHTML = rows.map((r) => `<tr>
     <td>${r.i}</td><td>${r.d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}</td>
-    <td class="r">${money(r.p)}</td><td class="r">${money(r.amt)}${r.amt > amount ? ' ⚡' : ''}</td><td class="r">${qtyFmt(r.qq)}</td>
-    <td class="r">${qtyFmt(r.q)}</td><td class="r">${money(r.c)}</td><td class="r"><b>${money(r.avg)}</b></td>
+    <td class="r">${priceMoney(r.p)}</td><td class="r">${money(r.amt)}${r.amt > amount ? ' ⚡' : ''}</td><td class="r">${qtyFmt(r.qq)}</td>
+    <td class="r">${qtyFmt(r.q)}</td><td class="r">${money(r.c)}</td><td class="r"><b>${priceMoney(r.avg)}</b></td>
     <td class="r">${money(r.value)}</td><td class="r ${cls(r.value - r.c)}">${signedMoney(r.value - r.c)}</td></tr>`).join('');
 
   drawChart('plan', '#chartPlan', rows.length ? {
@@ -525,10 +583,10 @@ function renderPlanner() {
     },
     options: {
       scales: {
-        y: { position: 'left', title: { display: true, text: 'ราคา' }, ticks: { callback: (v) => money(v) } },
-        y2: { position: 'right', grid: { display: false }, title: { display: true, text: 'มูลค่า' }, ticks: { callback: (v) => money(v) } },
+        y: { position: 'left', title: { display: true, text: `ราคา (${state.priceCurrency})` }, ticks: { callback: (v) => priceMoney(v) } },
+        y2: { position: 'right', grid: { display: false }, title: { display: true, text: `มูลค่า (${state.currency})` }, ticks: { callback: (v) => money(v) } },
       },
-      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${money(c.raw)}` } } },
+      plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${c.dataset.yAxisID === 'y' ? priceMoney(c.raw) : money(c.raw)}` } } },
     },
   } : null);
 }
@@ -541,7 +599,7 @@ function syncPlannerFields() {
   $('#pMultWrap').classList.toggle('hidden', !$('#pSmart').checked);
 }
 function loadPlannerPrice() {
-  const p = getPrice($('#pAsset').value);
+  const p = getPrice($('#pAsset').value, state.priceCurrency);
   if (p) {
     $('#pStart').value = p;
     $('#pEnd').value = +(p * 1.2).toPrecision(6);
@@ -593,7 +651,7 @@ async function runBacktest() {
       return `<div class="card ${best ? 'best' : ''}"><h3>${title} ${best ? '🏆' : ''}</h3>
         <div class="kv"><span>เงินลงทั้งหมด</span><b>${money(r.c)}</b></div>
         <div class="kv"><span>เหรียญที่ได้</span><b>${qtyFmt(r.q)}</b></div>
-        <div class="kv"><span>ต้นทุนเฉลี่ย</span><b>${money(r.avg)}</b></div>
+        <div class="kv"><span>ต้นทุนเฉลี่ย</span><b>${priceMoney(convert(r.avg, state.currency, state.priceCurrency))}</b></div>
         <div class="kv"><span>มูลค่าวันนี้</span><b>${money(r.value)}</b></div>
         <div class="kv"><span>กำไร/ขาดทุน</span><b class="${cls(pnl)}">${signedMoney(pnl)} (${pct((pnl / r.c) * 100)})</b></div>${extra}</div>`;
     };
@@ -602,7 +660,7 @@ async function runBacktest() {
     $('#btCards').innerHTML =
       card('DCA ปกติ', dca, best === 0) +
       card(`Smart DCA (×${mult} เมื่อต่ำกว่าต้นทุน)`, smart, best === 1) +
-      card('ซื้อก้อนเดียววันแรก', lump, best === 2, `<div class="kv"><span>ราคาวันแรก → วันนี้</span><b>${money(series[0].p)} → ${money(nowP)}</b></div>`);
+      card('ซื้อก้อนเดียววันแรก', lump, best === 2, `<div class="kv"><span>ราคาวันแรก → วันนี้</span><b>${priceMoney(convert(series[0].p, state.currency, state.priceCurrency))} → ${priceMoney(convert(nowP, state.currency, state.priceCurrency))}</b></div>`);
     $('#btStatus').textContent = `${a.symbol} ย้อนหลัง ${series.length} วัน (${series[0].d} ถึง ${series[series.length - 1].d})`;
     $('#btChartPanel').classList.remove('hidden');
     drawChart('bt', '#chartBacktest', {
@@ -737,6 +795,28 @@ function importFile(file) {
   reader.readAsText(file);
 }
 
+function setCurrency(cur) {
+  if (cur !== 'THB' && cur !== 'USD') return;
+  state.currency = cur;
+  save();
+  if (!editingId) { $('#txCur').value = cur; updateTxCurLabel(); }
+  renderAll();
+  if ($('#tab-calc').classList.contains('active')) loadCalcFromPortfolio();
+  if ($('#tab-planner').classList.contains('active')) loadPlannerPrice();
+  if (!state.priceTime) refreshPrices(true);
+}
+
+function setPriceCurrency(cur) {
+  if (cur !== 'THB' && cur !== 'USD') return;
+  state.priceCurrency = cur;
+  save();
+  if (!editingId) { $('#txPriceCur').value = cur; updateTxCurLabel(); }
+  renderAll();
+  if ($('#tab-calc').classList.contains('active')) loadCalcFromPortfolio();
+  if ($('#tab-planner').classList.contains('active')) loadPlannerPrice();
+  if (!state.priceTime) refreshPrices(true);
+}
+
 /* ---------------- Render all ---------------- */
 function renderAll() {
   fillAssetSelects();
@@ -745,6 +825,8 @@ function renderAll() {
   renderTxTable();
   renderAssetList();
   $('#sCurrency').value = state.currency;
+  $$('#curToggle button').forEach((b) => b.classList.toggle('active', b.dataset.cur === state.currency));
+  $$('#priceCurToggle button').forEach((b) => b.classList.toggle('active', b.dataset.pcur === state.priceCurrency));
   if ($('#tab-calc').classList.contains('active')) renderCalc();
   if ($('#tab-planner').classList.contains('active')) renderPlanner();
 }
@@ -763,6 +845,14 @@ function bind() {
     localStorage.setItem(STORE_KEY + '-tab', b.dataset.tab);
   });
 
+  $('#curToggle').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-cur]');
+    if (b) setCurrency(b.dataset.cur);
+  });
+  $('#priceCurToggle').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-pcur]');
+    if (b) setPriceCurrency(b.dataset.pcur);
+  });
   $('#btnRefresh').addEventListener('click', () => refreshPrices());
   $('#dashAsset').addEventListener('change', renderHistoryChart);
 
@@ -771,7 +861,9 @@ function bind() {
     const id = e.target.dataset.manual;
     if (!id) return;
     const a = getAsset(id);
-    a.manualPrice = num(e.target.value) || null;
+    const v = num(e.target.value);
+    a.manualPrice = v > 0 ? v : null;
+    a.manualCur = state.priceCurrency;
     save();
     renderAll();
   });
@@ -780,16 +872,19 @@ function bind() {
   $('#txFiat').addEventListener('input', () => { lastEdited = 'fiat'; txAutoCalc(); });
   $('#txQty').addEventListener('input', () => { lastEdited = 'qty'; txAutoCalc(); });
   $('#txPrice').addEventListener('input', () => { txAutoCalc(); });
+  $('#txCur').addEventListener('change', () => { updateTxCurLabel(); txAutoCalc(); });
+  $('#txPriceCur').addEventListener('change', () => { updateTxCurLabel(); txAutoCalc(); });
+  $('#txFx').addEventListener('input', txAutoCalc);
   ['#txFee', '#txType'].forEach((s) => $(s).addEventListener('input', updateTxHint));
   $('#txAsset').addEventListener('change', () => {
-    const p = getPrice($('#txAsset').value);
-    $('#txPrice').placeholder = p ? 'ปัจจุบัน ' + fmt(p, 0, 6) : 'ราคาตอนซื้อ';
+    updateTxCurLabel();
     updateTxHint();
   });
   $('#btnUseNow').addEventListener('click', () => {
-    const p = getPrice($('#txAsset').value);
+    const p = getPrice($('#txAsset').value, $('#txPriceCur').value);
     if (!p) { toast('ยังไม่มีราคาปัจจุบัน กด “อัปเดตราคา” ก่อน'); return; }
     $('#txPrice').value = p;
+    if (state.fxRate && !num($('#txFx').value)) $('#txFx').value = +state.fxRate.toFixed(2);
     $('#txDate').value = today();
     txAutoCalc();
   });
@@ -820,11 +915,7 @@ function bind() {
   $('#btnBacktest').addEventListener('click', runBacktest);
 
   // settings
-  $('#sCurrency').addEventListener('change', (e) => {
-    if (state.txs.length && !confirm('เปลี่ยนสกุลเงินหลัก? ตัวเลขรายการเดิมจะไม่ถูกแปลงค่า')) { e.target.value = state.currency; return; }
-    state.currency = e.target.value;
-    save(); renderAll(); refreshPrices(true);
-  });
+  $('#sCurrency').addEventListener('change', (e) => setCurrency(e.target.value));
   $('#btnSearchCoin').addEventListener('click', searchCoin);
   $('#searchCoin').addEventListener('keydown', (e) => { if (e.key === 'Enter') searchCoin(); });
   $('#searchResults').addEventListener('click', (e) => {
@@ -859,7 +950,7 @@ function bind() {
   $('#fileImport').addEventListener('change', (e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; });
   $('#btnClear').addEventListener('click', () => {
     if (!confirm('ลบข้อมูลทั้งหมด? (แนะนำให้ Export สำรองก่อน)')) return;
-    state = { currency: state.currency, assets: structuredClone(DEFAULT_ASSETS), txs: [], prices: {}, priceCur: null, priceTime: null };
+    state = { currency: state.currency, assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null };
     save(); renderAll(); refreshPrices(true);
   });
 }
@@ -872,5 +963,5 @@ syncPlannerFields();
 renderAll();
 const savedTab = localStorage.getItem(STORE_KEY + '-tab');
 if (savedTab && savedTab !== 'dashboard') $(`#tabs button[data-tab="${savedTab}"]`)?.click();
-if (!state.priceTime || Date.now() - state.priceTime > 60000 || state.priceCur !== state.currency) refreshPrices(true);
+if (!state.priceTime || Date.now() - state.priceTime > 60000 || !state.pricesByCur?.usd) refreshPrices(true);
 setInterval(() => { if (!document.hidden) refreshPrices(true); }, 5 * 60000);

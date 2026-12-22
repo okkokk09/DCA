@@ -20,6 +20,20 @@
       </div>
     </div>
     <div class="top-actions">
+      <div class="cur-group" title="สกุลเงินที่ลงทุน / แสดงมูลค่าพอร์ต">
+        <span class="muted small">เงิน:</span>
+        <div class="cur-toggle" id="curToggle">
+          <button type="button" data-cur="THB" class="active">฿ THB</button>
+          <button type="button" data-cur="USD">$ USD</button>
+        </div>
+      </div>
+      <div class="cur-group" title="สกุลเงินของราคาต่อเหรียญ">
+        <span class="muted small">ราคา:</span>
+        <div class="cur-toggle" id="priceCurToggle">
+          <button type="button" data-pcur="THB">฿ THB</button>
+          <button type="button" data-pcur="USD" class="active">$ USD</button>
+        </div>
+      </div>
       <span id="priceStatus" class="muted small"></span>
       <button id="btnRefresh" class="btn ghost" title="อัปเดตราคาล่าสุดจาก CoinGecko">⟳ อัปเดตราคา</button>
     </div>
@@ -74,10 +88,23 @@
             </select>
           </label>
           <label>วันที่<input type="date" id="txDate" required /></label>
-          <label>จำนวนเงิน (<span class="curLabel">THB</span>)<input type="number" id="txFiat" step="any" min="0" placeholder="เช่น 1000" /></label>
-          <label>ราคาต่อเหรียญ<input type="number" id="txPrice" step="any" min="0" placeholder="ราคาตอนซื้อ" /></label>
+          <label>สกุลเงินที่ลง
+            <select id="txCur">
+              <option value="THB">THB (฿)</option>
+              <option value="USD">USD ($)</option>
+            </select>
+          </label>
+          <label>จำนวนเงิน (<span class="txCurLabel">THB</span>)<input type="number" id="txFiat" step="any" min="0" placeholder="เช่น 1000" /></label>
+          <label>สกุลเงินราคา
+            <select id="txPriceCur">
+              <option value="USD">USD ($)</option>
+              <option value="THB">THB (฿)</option>
+            </select>
+          </label>
+          <label>ราคาต่อเหรียญ (<span class="txPriceCurLabel">USD</span>)<input type="number" id="txPrice" step="any" min="0" placeholder="ราคาตอนซื้อ" /></label>
+          <label id="txFxWrap">เรท USD/THB<input type="number" id="txFx" step="any" min="0" placeholder="34.50" /></label>
           <label>จำนวนเหรียญที่ได้<input type="number" id="txQty" step="any" min="0" placeholder="คำนวณอัตโนมัติ" /></label>
-          <label>ค่าธรรมเนียม (<span class="curLabel">THB</span>)<input type="number" id="txFee" step="any" min="0" value="0" /></label>
+          <label>ค่าธรรมเนียม (<span class="txCurLabel">THB</span>)<input type="number" id="txFee" step="any" min="0" value="0" /></label>
           <label class="span-2">หมายเหตุ<input type="text" id="txNote" placeholder="เช่น Bitkub, Binance TH, ซื้อตอนตลาดดิ่ง" /></label>
           <div class="form-actions span-full">
             <button type="button" id="btnUseNow" class="btn ghost">ใช้ราคาปัจจุบัน</button>
@@ -124,7 +151,7 @@
           <label>จำนวนเหรียญที่ถือ<input type="number" id="cQty" step="any" min="0" /></label>
           <label>ต้นทุนรวม (<span class="curLabel">THB</span>)<input type="number" id="cCost" step="any" min="0" /></label>
           <label>ต้นทุนเฉลี่ย<input type="text" id="cAvg" readonly /></label>
-          <label>ราคาตลาดตอนนี้<input type="number" id="cMarket" step="any" min="0" /></label>
+          <label>ราคาตลาดตอนนี้ (<span class="priceCurLabel">USD</span>)<input type="number" id="cMarket" step="any" min="0" /></label>
         </div>
         <p class="hint">ดึงค่าจากพอร์ตอัตโนมัติ แก้ไขตัวเลขเพื่อทดลองสถานการณ์ได้ (ไม่กระทบข้อมูลจริง)</p>
       </div>
@@ -133,8 +160,8 @@
         <div class="panel">
           <div class="panel-head"><h2>① ถ้าซื้อไม้ถัดไป ต้นทุนจะเป็นเท่าไร?</h2></div>
           <div class="form-grid two">
-            <label>จำนวนเงินที่จะซื้อ<input type="number" id="nFiat" step="any" min="0" value="1000" /></label>
-            <label>ที่ราคา<input type="number" id="nPrice" step="any" min="0" /></label>
+            <label>จำนวนเงินที่จะซื้อ (<span class="curLabel">THB</span>)<input type="number" id="nFiat" step="any" min="0" value="1000" /></label>
+            <label>ที่ราคา (<span class="priceCurLabel">USD</span>)<input type="number" id="nPrice" step="any" min="0" /></label>
           </div>
           <div class="result" id="nResult"></div>
         </div>
@@ -142,8 +169,8 @@
         <div class="panel">
           <div class="panel-head"><h2>② อยากได้ต้นทุนเฉลี่ยเท่านี้ ต้องซื้อเท่าไร?</h2></div>
           <div class="form-grid two">
-            <label>ต้นทุนเฉลี่ยเป้าหมาย<input type="number" id="tTarget" step="any" min="0" /></label>
-            <label>ซื้อที่ราคา<input type="number" id="tPrice" step="any" min="0" /></label>
+            <label>ต้นทุนเฉลี่ยเป้าหมาย (<span class="priceCurLabel">USD</span>)<input type="number" id="tTarget" step="any" min="0" /></label>
+            <label>ซื้อที่ราคา (<span class="priceCurLabel">USD</span>)<input type="number" id="tPrice" step="any" min="0" /></label>
           </div>
           <div class="result" id="tResult"></div>
         </div>
@@ -152,9 +179,9 @@
       <div class="panel">
         <div class="panel-head"><h2>③ วางไม้ซื้อแบบขั้นบันได (Ladder / ตั้งรับ)</h2></div>
         <div class="form-grid">
-          <label>งบทั้งหมด<input type="number" id="lBudget" step="any" min="0" value="10000" /></label>
-          <label>ราคาเริ่ม (สูงสุด)<input type="number" id="lHigh" step="any" min="0" /></label>
-          <label>ราคาต่ำสุด<input type="number" id="lLow" step="any" min="0" /></label>
+          <label>งบทั้งหมด (<span class="curLabel">THB</span>)<input type="number" id="lBudget" step="any" min="0" value="10000" /></label>
+          <label>ราคาเริ่ม (สูงสุด, <span class="priceCurLabel">USD</span>)<input type="number" id="lHigh" step="any" min="0" /></label>
+          <label>ราคาต่ำสุด (<span class="priceCurLabel">USD</span>)<input type="number" id="lLow" step="any" min="0" /></label>
           <label>จำนวนไม้<input type="number" id="lCount" step="1" min="1" max="50" value="5" /></label>
           <label>การกระจายเงิน
             <select id="lWeight">
@@ -179,7 +206,7 @@
         <div class="panel-head"><h2>จำลองแผน DCA ในอนาคต</h2></div>
         <div class="form-grid">
           <label>สินทรัพย์<select id="pAsset"></select></label>
-          <label>เงินลงต่องวด<input type="number" id="pAmount" step="any" min="0" value="1000" /></label>
+          <label>เงินลงต่องวด (<span class="curLabel">THB</span>)<input type="number" id="pAmount" step="any" min="0" value="1000" /></label>
           <label>ความถี่
             <select id="pFreq">
               <option value="7">ทุกสัปดาห์</option>
@@ -189,7 +216,7 @@
             </select>
           </label>
           <label>จำนวนงวด<input type="number" id="pPeriods" step="1" min="1" max="1000" value="12" /></label>
-          <label>ราคาเริ่มต้น<input type="number" id="pStart" step="any" min="0" /></label>
+          <label>ราคาเริ่มต้น (<span class="priceCurLabel">USD</span>)<input type="number" id="pStart" step="any" min="0" /></label>
           <label>รูปแบบราคา
             <select id="pScenario">
               <option value="linear">ค่อยๆ ไปถึงราคาปลายทาง</option>
@@ -198,8 +225,8 @@
               <option value="custom">กำหนดเอง (ใส่ราคาทีละงวด)</option>
             </select>
           </label>
-          <label id="pEndWrap">ราคาปลายทาง<input type="number" id="pEnd" step="any" min="0" /></label>
-          <label id="pLowWrap" class="hidden">ราคาต่ำสุดกลางทาง<input type="number" id="pLow" step="any" min="0" /></label>
+          <label id="pEndWrap">ราคาปลายทาง (<span class="priceCurLabel">USD</span>)<input type="number" id="pEnd" step="any" min="0" /></label>
+          <label id="pLowWrap" class="hidden">ราคาต่ำสุดกลางทาง (<span class="priceCurLabel">USD</span>)<input type="number" id="pLow" step="any" min="0" /></label>
           <label id="pCustomWrap" class="span-full hidden">ราคาทีละงวด (คั่นด้วย , )<input type="text" id="pCustom" placeholder="เช่น 3000000, 2800000, 2500000, 2900000" /></label>
           <label class="check"><input type="checkbox" id="pIncludeHold" /> รวมกับเหรียญที่ถืออยู่แล้ว</label>
           <label class="check"><input type="checkbox" id="pSmart" /> Smart DCA: เพิ่มเงินเมื่อราคาต่ำกว่าต้นทุน</label>
@@ -241,7 +268,7 @@
               <option value="30">ทุกเดือน</option>
             </select>
           </label>
-          <label>เงินลงต่องวด<input type="number" id="bAmount" step="any" min="0" value="500" /></label>
+          <label>เงินลงต่องวด (<span class="curLabel">THB</span>)<input type="number" id="bAmount" step="any" min="0" value="500" /></label>
           <label>ตัวคูณ Smart DCA<input type="number" id="bMult" step="0.1" min="1" value="2" /></label>
           <div class="form-actions"><button id="btnBacktest" class="btn primary">▶ เริ่มทดสอบ</button></div>
         </div>
@@ -267,7 +294,7 @@
               </select>
             </label>
           </div>
-          <p class="hint">ใช้กับทุกรายการ (ระบบไม่แปลงค่าเงินรายการเก่าให้) และใช้ดึงราคาตลาด</p>
+          <p class="hint">สลับดูเป็น THB หรือ USD ได้ทันทีจากปุ่มมุมขวาบน ระบบจะแปลงต้นทุนและราคาตลาดให้อัตโนมัติตามอัตราแลกเปลี่ยนล่าสุด</p>
 
           <div class="panel-head mt"><h2>สำรอง / กู้คืนข้อมูล</h2></div>
           <p class="hint">ข้อมูลเก็บไว้ในเบราว์เซอร์นี้เท่านั้น (localStorage) ควร Export เก็บไว้เป็นระยะ</p>
