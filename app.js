@@ -525,6 +525,11 @@ function onTxSubmit(e) {
     qty = fiatInPc / price;
   }
   if (!(qty > 0) || !(fiat > 0)) { toast('กรอกจำนวนเงิน และราคาหรือจำนวนเหรียญให้ครบ'); return; }
+  const effPricePc = price > 0 ? price : (tc === pc ? fiat : tc === 'THB' ? fiat / fx : fiat * fx) / qty;
+  const mktPc = getPrice($('#txAsset').value, pc);
+  if (mktPc > 0 && (effPricePc > mktPc * 5 || effPricePc < mktPc / 5)) {
+    if (!confirm(`ราคาต่อเหรียญ (${money(effPricePc, pc)}) ต่างจากราคาตลาดปัจจุบัน (${money(mktPc, pc)}) มาก\nตรวจสอบสกุลเงินหรือจำนวนเหรียญอีกครั้ง — ต้องการบันทึกต่อหรือไม่?`)) return;
+  }
   const tx = {
     id: editingId || uid(),
     assetId: $('#txAsset').value,
