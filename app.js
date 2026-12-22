@@ -63,9 +63,7 @@ function fmt(n, min = 2, max = min) {
 const sym = (c = state.currency) => (c === 'THB' ? '฿' : '$');
 function money(n, cur = state.currency) {
   if (n == null || !isFinite(n)) return '-';
-  const a = Math.abs(n);
-  const d = a === 0 ? 2 : a < 1 ? 6 : a < 100 ? 4 : 2;
-  return (n < 0 ? '-' : '') + sym(cur) + fmt(a, 2, d);
+  return (n < 0 ? '-' : '') + sym(cur) + fmt(Math.abs(n), 2, 2);
 }
 const qtyFmt = (n) => (n == null || !isFinite(n) ? '-' : fmt(n, 0, 8));
 const pct = (n) => (n == null || !isFinite(n) ? '-' : (n > 0 ? '+' : '') + fmt(n, 2) + '%');
