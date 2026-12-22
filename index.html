@@ -65,6 +65,22 @@
           <div id="allocEmpty" class="empty hidden">ยังไม่มีข้อมูล</div>
         </div>
       </div>
+      <div class="panel" id="mvrvPanel">
+        <div class="panel-head">
+          <div>
+            <h2>ประเมินความคุ้มค่า BTC ด้วย MVRV Z-Score</h2>
+            <small class="muted">อ้างอิง <a href="https://charts.bitbo.io/mvrv-z-score/" target="_blank" rel="noopener">Bitbo MVRV Z-Score</a> · <span id="mvrvMeta">กำลังโหลด...</span></small>
+          </div>
+          <div class="row-gap">
+            <label class="inline-lbl">กำหนด Z-Score เอง
+              <input type="number" id="mvrvCustom" step="0.01" placeholder="อัตโนมัติ" />
+            </label>
+            <button id="btnMvrvRefresh" class="btn ghost sm" title="ดึง MVRV Z-Score ล่าสุด">⟳</button>
+          </div>
+        </div>
+        <div id="mvrvVerdict"></div>
+        <div class="chart-box small mt"><canvas id="chartMvrv"></canvas></div>
+      </div>
       <div class="panel">
         <div class="panel-head">
           <h2>ราคาซื้อแต่ละไม้ vs ต้นทุนเฉลี่ย</h2>
@@ -164,6 +180,7 @@
             <label>ที่ราคา (<span class="priceCurLabel">USD</span>)<input type="number" id="nPrice" step="any" min="0" /></label>
           </div>
           <div class="result" id="nResult"></div>
+          <div id="calcMvrvTip" class="mt hidden"></div>
         </div>
 
         <div class="panel">

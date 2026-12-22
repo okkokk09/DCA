@@ -5,6 +5,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const STORE_KEY = 'dca-tracker-v1';
 const CG = 'https://api.coingecko.com/api/v3';
+const BG = 'https://bitcoin-data.com/v1';
 const DAY = 86400000;
 
 const DEFAULT_ASSETS = [
@@ -22,10 +23,10 @@ function loadState() {
   try {
     const s = JSON.parse(localStorage.getItem(STORE_KEY));
     if (s && Array.isArray(s.assets)) {
-      return { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, ...s };
+      return { currency: 'THB', priceCurrency: 'USD', txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, ...s };
     }
   } catch (e) { /* ignore */ }
-  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null };
+  return { currency: 'THB', priceCurrency: 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null };
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -250,7 +251,142 @@ function renderDashboard() {
     },
   });
 
+  renderMvrv();
   renderHistoryChart();
+}
+
+/* ---------------- MVRV Z-Score ---------------- */
+async function fetchMvrv(silent) {
+  const btn = $('#btnMvrvRefresh');
+  if (btn) btn.disabled = true;
+  try {
+    const start = new Date(Date.now() - 365 * DAY).toISOString().slice(0, 10);
+    const [r1, r2] = await Promise.all([
+      fetch(`${BG}/mvrv-zscore/last`),
+      fetch(`${BG}/mvrv-zscore?startday=${start}`),
+    ]);
+    if (!r1.ok) throw new Error('HTTP ' + r1.status);
+    const last = await r1.json();
+    const hist = r2.ok ? await r2.json() : [];
+    state.mvrv = {
+      ...(state.mvrv || {}),
+      score: Number(last.mvrvZscore),
+      date: last.d,
+      delayed: !!last.delayed,
+      history: Array.isArray(hist) ? hist.map((x) => ({ d: x.d, z: Number(x.mvrvZscore) })) : [],
+      time: Date.now(),
+    };
+    save();
+    renderMvrv();
+    if ($('#tab-calc').classList.contains('active')) renderCalc();
+    if (!silent) toast('อัปเดต MVRV Z-Score แล้ว');
+  } catch (e) {
+    console.error(e);
+    if (!silent) toast('ดึง MVRV Z-Score ไม่สำเร็จ (กรอกเลขเองจาก Bitbo ได้)');
+    renderMvrv();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function getActiveMvrv() {
+  const c = state.mvrv?.custom;
+  if (c != null && isFinite(c)) return { z: c, isCustom: true, date: 'กำหนดเอง' };
+  if (state.mvrv?.score != null && isFinite(state.mvrv.score)) return { z: state.mvrv.score, isCustom: false, date: state.mvrv.date, delayed: state.mvrv.delayed };
+  return null;
+}
+
+function evalMvrv(z, btcStats) {
+  let verdict, badge, tone, mult, zoneReason;
+  if (z < 0) {
+    verdict = 'คุ้มมาก — น่าสะสมหนัก'; badge = 'โซนถูกมาก (Undervalued)'; tone = 'good'; mult = 2;
+    zoneReason = `MVRV Z-Score = ${fmt(z, 2)} (ต่ำกว่า 0): มูลค่าตลาดของ BTC ต่ำกว่าต้นทุนเฉลี่ยของเหรียญทั้งหมดในเครือข่าย (Realized Cap) ในอดีตมักเป็นโซนก้นเหวของรอบตลาด`;
+  } else if (z < 1.0) {
+    verdict = 'คุ้มค่า — เหมาะสำหรับ DCA'; badge = 'โซนคุ้มค่า (Accumulate)'; tone = 'good'; mult = 1.5;
+    zoneReason = `MVRV Z-Score = ${fmt(z, 2)} (0 – 1.0): ราคาอยู่ใกล้ต้นทุนเฉลี่ยของตลาดโดยรวม ยังห่างจากโซนฟองสบู่มาก ความเสี่ยงระยะยาวต่ำ`;
+  } else if (z < 2.5) {
+    verdict = 'เหมาะสม — ซื้อตามแผนได้'; badge = 'โซนปกติ (Neutral)'; tone = ''; mult = 1;
+    zoneReason = `MVRV Z-Score = ${fmt(z, 2)} (1.0 – 2.5): ตลาดอยู่ในช่วงกลางรอบ ไม่ถูกมากแต่ยังไม่ร้อนแรงเกินไป เหมาะสำหรับ DCA ตามงบปกติ`;
+  } else if (z < 5.0) {
+    verdict = 'เริ่มแพง — ระมัดระวัง'; badge = 'โซนเริ่มร้อน (Warming)'; tone = 'warn'; mult = 0.5;
+    zoneReason = `MVRV Z-Score = ${fmt(z, 2)} (2.5 – 5.0): มูลค่าตลาดสูงกว่าต้นทุนเฉลี่ยของเครือข่ายมาก โอกาสปรับฐานแรงมีสูงขึ้น`;
+  } else {
+    verdict = 'ไม่คุ้ม — เสี่ยงฟองสบู่สูง'; badge = 'โซนร้อนจัด (Overheated)'; tone = 'bad'; mult = 0;
+    zoneReason = `MVRV Z-Score = ${fmt(z, 2)} (≥ 5.0): ในอดีตโซนนี้มักเป็นจุดยอดของรอบตลาด (Market Top) ไม่เหมาะไล่ซื้อเพิ่ม`;
+  }
+
+  const reasons = [zoneReason];
+  if (btcStats && btcStats.qty > 0 && btcStats.diffPct != null) {
+    if (btcStats.diffPct < 0) {
+      reasons.push(`เทียบต้นทุนของคุณ: ราคาปัจจุบัน (${priceMoney(btcStats.price)}) ต่ำกว่าต้นทุนเฉลี่ยของคุณ (${priceMoney(btcStats.avgPrice)}) อยู่ ${fmt(-btcStats.diffPct)}% — ไม้ใหม่ช่วยดึงต้นทุนลง`);
+    } else {
+      reasons.push(`เทียบต้นทุนของคุณ: ราคาปัจจุบัน (${priceMoney(btcStats.price)}) สูงกว่าต้นทุนเฉลี่ยของคุณ (${priceMoney(btcStats.avgPrice)}) อยู่ +${fmt(btcStats.diffPct)}% — ไม้ใหม่จะดันต้นทุนเฉลี่ยขึ้น`);
+    }
+  } else {
+    reasons.push('ยังไม่มีข้อมูลพอร์ต BTC ของคุณ (บันทึกไม้แรกในแท็บ “บันทึกไม้” เพื่อเทียบกับต้นทุนตัวเอง)');
+  }
+
+  if (mult > 1) reasons.push(`กลยุทธ์แนะนำ: เพิ่มขนาดไม้ DCA เป็น ${mult}× ของงบปกติ (Smart DCA)`);
+  else if (mult === 1) reasons.push('กลยุทธ์แนะนำ: ลงเงิน DCA 1× ตามแผนปกติอย่างมีวินัย');
+  else if (mult > 0) reasons.push('กลยุทธ์แนะนำ: ลดขนาดไม้ลงเหลือ 0.5× หรือเก็บเงินสดบางส่วนรอจังหวะย่อ');
+  else reasons.push('กลยุทธ์แนะนำ: ชะลอการซื้อ (0×) และพิจารณาทยอยแบ่งขายทำกำไรบางส่วน');
+
+  return { verdict, badge, tone, mult, reasons };
+}
+
+function renderMvrv() {
+  const m = getActiveMvrv();
+  const meta = $('#mvrvMeta');
+  const box = $('#mvrvVerdict');
+  const customInput = $('#mvrvCustom');
+  if (customInput && document.activeElement !== customInput) {
+    customInput.value = state.mvrv?.custom != null ? state.mvrv.custom : '';
+  }
+  if (!m) {
+    meta.textContent = 'ยังไม่มีข้อมูล (กรอกเลขเองจาก Bitbo ได้)';
+    box.innerHTML = '<div class="muted">กำลังดึงข้อมูล หรือกด ⟳ เพื่อลองใหม่</div>';
+    return;
+  }
+  meta.textContent = m.isCustom
+    ? 'ใช้ค่าที่กำหนดเอง'
+    : `ข้อมูลล่าสุด ${m.date}${m.delayed ? ' (API ฟรีดีเลย์ ~7 วัน · เช็กวันล่าสุดที่ Bitbo)' : ''}`;
+
+  const btc = state.assets.find((a) => a.cgId === 'bitcoin' || a.symbol === 'BTC');
+  const btcStats = btc ? calcAsset(btc.id) : null;
+  const ev = evalMvrv(m.z, btcStats);
+  const pinPct = Math.max(0, Math.min(100, ((m.z + 0.5) / 8) * 100));
+
+  box.innerHTML = `<div class="mvrv-box ${ev.tone}">
+    <div class="mvrv-top">
+      <div>
+        <div class="muted small">MVRV Z-Score</div>
+        <div class="mvrv-score">${fmt(m.z, 2)} <small class="muted" style="font-size:15px">${ev.verdict}</small></div>
+      </div>
+      <span class="mvrv-badge">${ev.badge} · แนะนำ ${ev.mult}×</span>
+    </div>
+    <div class="mvrv-gauge"><div class="mvrv-pin" style="left:${pinPct}%"></div></div>
+    <div class="mvrv-scale"><span>&lt;0 ถูกมาก</span><span>0–1 คุ้ม</span><span>1–2.5 ปกติ</span><span>2.5–5 เริ่มแพง</span><span>5+ ร้อนจัด</span></div>
+    <ul class="mvrv-reasons">${ev.reasons.map((r) => `<li>${r}</li>`).join('')}</ul>
+  </div>`;
+
+  const hist = state.mvrv?.history || [];
+  $('#chartMvrv').parentElement.classList.toggle('hidden', hist.length === 0);
+  if (hist.length) {
+    drawChart('mvrv', '#chartMvrv', {
+      data: {
+        labels: hist.map((x) => x.d),
+        datasets: [
+          { type: 'line', label: 'MVRV Z-Score', data: hist.map((x) => x.z), borderColor: '#ffb547', backgroundColor: 'rgba(255,181,71,.12)', fill: true, pointRadius: 0, borderWidth: 2 },
+          { type: 'line', label: 'โซนถูก (0)', data: hist.map(() => 0), borderColor: '#22c55e', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2 },
+          { type: 'line', label: 'โซนร้อน (5)', data: hist.map(() => 5), borderColor: '#ef4444', borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2 },
+        ],
+      },
+      options: {
+        scales: { x: { ticks: { maxTicksLimit: 10 } } },
+        plugins: { tooltip: { callbacks: { label: (c) => `${c.dataset.label}: ${fmt(c.raw, 2)}` } } },
+      },
+    });
+  }
 }
 
 function renderHistoryChart() {
@@ -493,6 +629,21 @@ function renderCalc() {
   }
 
   renderLadder(Q, C);
+
+  // MVRV Z-Score tip when BTC is selected
+  const calcA = getAsset($('#calcAsset').value);
+  const tipEl = $('#calcMvrvTip');
+  const m = getActiveMvrv();
+  if (tipEl && calcA && (calcA.cgId === 'bitcoin' || calcA.symbol === 'BTC') && m) {
+    const ev = evalMvrv(m.z, calcAsset(calcA.id));
+    tipEl.classList.remove('hidden');
+    tipEl.innerHTML = `<div class="tip ${ev.tone === 'good' ? 'good' : ev.tone ? 'warn' : ''}">
+      <b>MVRV Z-Score = ${fmt(m.z, 2)}</b> (${ev.verdict})
+      ${ev.mult !== 1 ? ` · <button type="button" class="btn sm" data-apply-mult="${ev.mult}">ปรับงบเป็น ${ev.mult}× (${money(num($('#nFiat').value) * ev.mult)})</button>` : ''}
+    </div>`;
+  } else if (tipEl) {
+    tipEl.classList.add('hidden');
+  }
 }
 
 function renderLadder(Q, C) {
@@ -854,6 +1005,21 @@ function bind() {
     if (b) setPriceCurrency(b.dataset.pcur);
   });
   $('#btnRefresh').addEventListener('click', () => refreshPrices());
+  $('#btnMvrvRefresh').addEventListener('click', () => fetchMvrv());
+  $('#mvrvCustom').addEventListener('input', (e) => {
+    const v = e.target.value.trim();
+    state.mvrv = state.mvrv || {};
+    state.mvrv.custom = v === '' ? null : num(v);
+    save();
+    renderMvrv();
+    if ($('#tab-calc').classList.contains('active')) renderCalc();
+  });
+  $('#calcMvrvTip').addEventListener('click', (e) => {
+    const mult = parseFloat(e.target.dataset.applyMult);
+    if (!isFinite(mult)) return;
+    $('#nFiat').value = +(num($('#nFiat').value) * mult).toFixed(2);
+    renderCalc();
+  });
   $('#dashAsset').addEventListener('change', renderHistoryChart);
 
   // manual price on dashboard
@@ -964,4 +1130,5 @@ renderAll();
 const savedTab = localStorage.getItem(STORE_KEY + '-tab');
 if (savedTab && savedTab !== 'dashboard') $(`#tabs button[data-tab="${savedTab}"]`)?.click();
 if (!state.priceTime || Date.now() - state.priceTime > 60000 || !state.pricesByCur?.usd) refreshPrices(true);
+if (!state.mvrv?.time || Date.now() - state.mvrv.time > 6 * 3600000) fetchMvrv(true);
 setInterval(() => { if (!document.hidden) refreshPrices(true); }, 5 * 60000);
