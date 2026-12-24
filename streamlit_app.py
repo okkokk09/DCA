@@ -33,6 +33,10 @@ def build_html() -> str:
     js = (BASE / "app.js").read_text(encoding="utf-8")
     html = html.replace('<link rel="stylesheet" href="style.css" />', f"<style>{css}</style>")
     html = html.replace('<script src="app.js"></script>', f"<script>{js}</script>")
+    an_path = BASE / "analytics.js"
+    if an_path.exists():
+        an_js = an_path.read_text(encoding="utf-8")
+        html = html.replace('<script src="analytics.js"></script>', f"<script>{an_js}</script>")
     return html
 
 

@@ -45,6 +45,7 @@
     <button data-tab="calc">🧮 คำนวณไม้ถัดไป</button>
     <button data-tab="planner">🗓️ วางแผน DCA</button>
     <button data-tab="backtest">⏪ ย้อนหลัง</button>
+    <button data-tab="analytics">📈 วิเคราะห์ BTC</button>
     <button data-tab="settings">⚙️ ตั้งค่า</button>
   </nav>
 
@@ -308,6 +309,90 @@
       </div>
     </section>
 
+    <!-- ANALYTICS -->
+    <section id="tab-analytics" class="tab analytics-theme">
+      <div class="an-header panel">
+        <div class="an-head-top">
+          <div>
+            <h2>BTC Historical Analytics &amp; Risk Profile</h2>
+            <small class="muted" id="anMeta">กำลังโหลดข้อมูลราคารายวัน...</small>
+          </div>
+          <div class="row-gap wrap">
+            <label class="btn file sm">⬆ นำเข้า CSV (TradingView)<input type="file" id="anCsvFile" accept=".csv" hidden /></label>
+            <button id="btnAnRefresh" class="btn ghost sm" title="อัปเดตราคาย้อนหลังล่าสุด">⟳ อัปเดตข้อมูล</button>
+          </div>
+        </div>
+        <div class="an-kpis" id="anKpis"></div>
+      </div>
+
+      <div class="an-grid">
+        <div class="panel an-card">
+          <div class="panel-head">
+            <h2>1. ผลตอบแทน Bitcoin อ่อนแรงลงทุกระยะถือครอง</h2>
+            <div class="an-badges" id="anB1"></div>
+          </div>
+          <div class="chart-box"><canvas id="anChart1"></canvas></div>
+        </div>
+
+        <div class="panel an-card">
+          <div class="panel-head"><h2>2. ยิ่งถือนาน สัดส่วนช่วงที่ขาดทุนยิ่งน้อย</h2></div>
+          <div class="an-hists">
+            <div class="an-hist-row">
+              <div class="an-hist-chart"><canvas id="anChart2a"></canvas></div>
+              <div class="an-hist-stat" id="anStat2a"></div>
+            </div>
+            <div class="an-hist-row">
+              <div class="an-hist-chart"><canvas id="anChart2b"></canvas></div>
+              <div class="an-hist-stat" id="anStat2b"></div>
+            </div>
+            <div class="an-hist-row">
+              <div class="an-hist-chart"><canvas id="anChart2c"></canvas></div>
+              <div class="an-hist-stat" id="anStat2c"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel an-card">
+          <div class="panel-head">
+            <h2>3. กรอบผลตอบแทน 1 ปีของ Bitcoin แคบลงเรื่อยๆ</h2>
+            <div class="an-badges" id="anB3"></div>
+          </div>
+          <div class="chart-box"><canvas id="anChart3"></canvas></div>
+        </div>
+
+        <div class="panel an-card">
+          <div class="panel-head">
+            <h2>4. กรอบแคบลงครบทั้งถือ 1 ปี 3 ปี และ 5 ปี</h2>
+            <small class="muted">เส้นบาง: Min–Max · แท่งหนา: P10–P90 · ขีดดำ: ค่ากลาง</small>
+          </div>
+          <div class="chart-box"><canvas id="anChart4"></canvas></div>
+        </div>
+
+        <div class="panel an-card">
+          <div class="panel-head">
+            <h2>5. เงิน 100 ดอลลาร์ใน Bitcoin ผ่านไป 1 ปี เหลือเท่าไร</h2>
+          </div>
+          <div class="chart-box"><canvas id="anChart5"></canvas></div>
+        </div>
+
+        <div class="panel an-card">
+          <div class="panel-head">
+            <h2>6. Bitcoin แกว่งน้อยลงกว่าเดิมมาก (Volatility)</h2>
+            <div class="an-badges" id="anB6"></div>
+          </div>
+          <div class="chart-box"><canvas id="anChart6"></canvas></div>
+        </div>
+
+        <div class="panel an-card an-span-full">
+          <div class="panel-head">
+            <h2>7. ขาลงรอบหลังๆ ตื้นขึ้น แต่ยังลึกเกิน 60% (Drawdown)</h2>
+            <div class="an-badges" id="anB7"></div>
+          </div>
+          <div class="chart-box"><canvas id="anChart7"></canvas></div>
+        </div>
+      </div>
+    </section>
+
     <!-- SETTINGS -->
     <section id="tab-settings" class="tab">
       <div class="grid-2">
@@ -361,5 +446,6 @@
 
   <div id="toast" class="toast"></div>
   <script src="app.js"></script>
+  <script src="analytics.js"></script>
 </body>
 </html>
