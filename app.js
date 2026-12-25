@@ -613,8 +613,8 @@ function renderTxTable() {
     let pl = '-';
     if (t.type === 'buy' && r.priceBase != null) {
       const v = t.qty * r.priceBase - r.fiatDisp - r.feeDisp;
-      const p = ((r.priceBase - r.priceDisp) / r.priceDisp) * 100;
-      pl = `<span class="${cls(v)}">${signedMoney(v)} (${pct(p)})</span>`;
+      const p = r.priceDisp > 0 ? ((r.priceBase - r.priceDisp) / r.priceDisp) * 100 : null;
+      pl = `<span class="${cls(v)}">${signedMoney(v)}${p != null ? ` (${pct(p)})` : ''}</span>`;
     } else if (t.type === 'sell' && r.realizedTx != null) {
       pl = `<span class="${cls(r.realizedTx)}">${signedMoney(r.realizedTx)} <small>ขายแล้ว</small></span>`;
     }
@@ -773,7 +773,7 @@ function renderCalc() {
     out.innerHTML = `
       <div>ต้องลงเงินเพิ่ม <span class="big">${money(X)}</span></div>
       <div>ได้เหรียญ <b>${qtyFmt(X_p / P)}</b> ที่ราคา ${priceMoney(P)}</div>
-      <div class="muted small">เงินลงรวมจะเป็น ${money(C + X)} (เพิ่ม ${fmt((X / C) * 100)}% จากเดิม)</div>`;
+      <div class="muted small">เงินลงรวมจะเป็น ${money(C + X)}${C > 0 ? ` (เพิ่ม ${fmt((X / C) * 100)}% จากเดิม)` : ''}</div>`;
   }
 
   renderLadder(Q, C);
@@ -1038,7 +1038,7 @@ function exportCsv() {
   const lines = [head.join(',')];
   for (const t of [...state.txs].sort(byDate)) {
     const a = getAsset(t.assetId);
-    lines.push([t.date, t.type, a?.symbol || '', t.fiat, t.price, t.qty, t.fee || 0, `"${(t.note || '').replace(/"/g, '""')}"`, state.currency].join(','));
+    lines.push([t.date, t.type, a?.symbol || '', t.fiat, t.price, t.qty, t.fee || 0, `"${(t.note || '').replace(/"/g, '""')}"`, t.currency || state.currency].join(','));
   }
   download(`dca-${today()}.csv`, '\uFEFF' + lines.join('\n'), 'text/csv;charset=utf-8');
 }
@@ -1061,7 +1061,7 @@ function importFile(file) {
         const s = JSON.parse(text);
         if (!Array.isArray(s.assets) || !Array.isArray(s.txs)) throw new Error('รูปแบบไฟล์ไม่ถูกต้อง');
         if (!confirm(`นำเข้าจะ “แทนที่” ข้อมูลปัจจุบัน (${s.txs.length} รายการ) ยืนยัน?`)) return;
-        state = { currency: 'THB', prices: {}, priceCur: null, ...s };
+        state = { currency: 'THB', priceCurrency: 'USD', pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null, ...s };
       } else {
         const lines = text.split(/\r?\n/).filter((l) => l.trim());
         const head = parseCsvLine(lines.shift()).map((h) => h.trim().toLowerCase());
@@ -1075,9 +1075,11 @@ function importFile(file) {
           if (!a) { a = { id: uid(), symbol, name: symbol, cgId: null, color: PALETTE[state.assets.length % PALETTE.length] }; state.assets.push(a); }
           const fiat = num(c[idx('fiat')]), qty = num(c[idx('qty')]);
           if (!(fiat > 0 && qty > 0)) continue;
+          const rawCur = idx('currency') >= 0 ? (c[idx('currency')] || '').trim().toUpperCase() : '';
+          const currency = rawCur === 'USD' || rawCur === 'THB' ? rawCur : state.currency;
           state.txs.push({
             id: uid(), assetId: a.id, type: (c[idx('type')] || 'buy').trim() === 'sell' ? 'sell' : 'buy',
-            date: (c[idx('date')] || today()).trim(), fiat, qty, price: num(c[idx('price')]) || fiat / qty,
+            date: (c[idx('date')] || today()).trim(), currency, fiat, qty, price: num(c[idx('price')]) || fiat / qty,
             fee: num(c[idx('fee')]), note: idx('note') >= 0 ? c[idx('note')] : '', created: Date.now() + n,
           });
           n++;
@@ -1265,7 +1267,7 @@ function bind() {
   $('#fileImport').addEventListener('change', (e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; });
   $('#btnClear').addEventListener('click', () => {
     if (!confirm('ลบข้อมูลทั้งหมด? (แนะนำให้ Export สำรองก่อน)')) return;
-    state = { currency: state.currency, assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null };
+    state = { currency: state.currency, priceCurrency: state.priceCurrency || 'USD', assets: structuredClone(DEFAULT_ASSETS), txs: [], pricesByCur: { thb: {}, usd: {} }, change24ByCur: { thb: {}, usd: {} }, fxRate: null, priceTime: null, mvrv: null };
     save(); renderAll(); refreshPrices(true);
   });
 }
